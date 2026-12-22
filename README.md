@@ -3,10 +3,14 @@
 A pinball table modelled and lit in Blender, played live in Blood.
 
 ```sh
-blood build -o pinball && ./pinball
+mac/package.sh --install
 ```
 
-Run it from this folder, because it loads `assets/`. It needs a Mac.
+This builds `dist/Nova Pinball.app` and copies it to Applications. Leave out `--install` to only build it. The app holds everything it needs, about 190 MB. It needs macOS 15 or later.
+
+While working on the game, `blood build -o pinball && ./pinball` is quicker. Run that from this folder, because it loads `assets/`.
+
+The app is signed for this Mac only. To give it to other people without a security warning, set `SIGN_ID` to an Apple "Developer ID Application" identity when packaging, then have Apple notarize the result.
 
 | Key | Does |
 |---|---|
@@ -59,6 +63,7 @@ The sounds are made from scratch when the game starts, so there are no audio fil
 | `game.blood` | game state and controls |
 | `screen.blood` | the table view and side panel |
 | `main.blood` | the window loop and saved settings |
+| `mac/` | the app's icon and packaging |
 | `native/` | the shader (`table.metal`), its host (`stage.m`) and the sound mixer (`sound.m`) |
 
 To add a theme, add it to the list in `lights.blood`.
@@ -75,6 +80,8 @@ python3 blender/pack.py blender/out/full assets
 python3 blender/pack.py --parts blender/out/parts assets
 ba --session pinball session.shutdown
 ```
+
+`blender/icon.js` renders the app's icon; run it the same way in a session of its own.
 
 Always pack the parts after the table, because they are stored as changes to it. To redo only some of it, run `blender/ba.sh open.js` first, then `layers.js` with `"only":"probes"` for just the 360° pictures, or `physics.js` for just the collision shapes.
 

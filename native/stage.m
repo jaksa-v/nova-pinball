@@ -154,3 +154,11 @@ uint64_t nova_stage_read(uint64_t stage, uint8_t *out, size_t len) {
 uint64_t nova_stage_gpu_us(uint64_t stage) { NovaStage *s = stage_of(stage); return s ? (uint64_t)(s->gpu_seconds * 1e6) : 0; }
 
 void nova_stage_close(uint64_t stage) { if (stage) CFBridgingRelease((void *)(uintptr_t)stage); }
+
+/// Shows a message and waits for OK.
+void nova_alert(const uint8_t *text, size_t len) {
+    @autoreleasepool {
+        NSString *s = [[NSString alloc] initWithBytes:text length:len encoding:NSUTF8StringEncoding];
+        CFUserNotificationDisplayAlert(0, kCFUserNotificationStopAlertLevel, NULL, NULL, NULL, CFSTR("Nova Pinball could not start"), (__bridge CFStringRef)(s ?: @""), CFSTR("OK"), NULL, NULL, NULL);
+    }
+}

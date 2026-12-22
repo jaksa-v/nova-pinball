@@ -7,7 +7,7 @@
 *.o
 *.obj
 /pinball
-# Rebuilt by blender/build.js and the render scripts, and by package-mac.sh
+# Rebuilt by blender/build.js and the render scripts, and by mac/package.sh
 /blender/out/
 /blender/*.blend
 /blender/*.blend1

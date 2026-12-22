@@ -8,6 +8,8 @@ pub extern service StageSys {
     fn read(stage: u64, mut out: [u8]) -> u64 = "nova_stage_read"
     fn gpu_us(stage: u64) -> u64 = "nova_stage_gpu_us"
     fn close(stage: u64) = "nova_stage_close"
+    /// Shows a message and waits for OK.
+    fn alert(text: [u8]) = "nova_alert"
 }
 
 pub extern service SoundSys {

@@ -1,0 +1,14 @@
+{
+  "fill": { "solid": "srgb:0.04,0.06,0.19,1.0" },
+  "groups": [
+    {
+      "layers": [
+        { "glass": false, "image-name": "ball.png", "name": "Ball", "position": { "scale": 1.0, "translation-in-points": [0, 0] } }
+      ],
+      "shadow": { "kind": "none", "opacity": 0 },
+      "specular": true,
+      "translucency": { "enabled": false, "value": 0 }
+    }
+  ],
+  "supported-platforms": { "squares": ["macOS"] }
+}

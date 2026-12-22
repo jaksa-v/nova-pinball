@@ -3,23 +3,39 @@ namespace pinball
 /// Time between frames during a game, and between games.
 const TICK_MS: i64 = 8
 const IDLE_TICK_MS: i64 = 33
+/// Where the renders are when the game runs from its project folder.
+const LOOSE: str = "assets"
 const SLOT: ui.ExternalSlot = ui.ExternalSlot { raw: 1 }
 
 pub fn main() -> u8 {
     provide { std.sys.Host, ui.WindowHost, ui.MacUnsafeHost, StageSys, SoundSys } {
-        try { play("assets")? } catch {
-            std.sys.IoError { .. } => sorry("Could not read the assets folder. Run this from the pinball folder.")
-            std.Malformed {} => sorry("A file in assets is not valid text.")
-            std.json.Bad { .. } => sorry("A .json file in assets is damaged.")
-            BadPicture { file } => sorry("$file does not match this version of the game. Render and pack the table again.")
-            NoGraphics {} => sorry("Could not start the graphics chip.")
+        let dir = assets_dir()
+        let in_app = dir != LOOSE
+        try { play(dir)? } catch {
+            std.sys.IoError { .. } => sorry("Could not read $dir.", in_app)
+            std.Malformed {} => sorry("A file in assets is not valid text.", in_app)
+            std.json.Bad { .. } => sorry("A .json file in assets is damaged.", in_app)
+            BadPicture { file } => sorry("$file does not match this version of the game. Render and pack the table again.", in_app)
+            NoGraphics {} => sorry("Could not start the graphics chip.", in_app)
         }
     }
 }
 
-priv fn sorry(why: str) -> u8 needs { std.sys.Stdio } {
+priv fn sorry(why: str, in_app: bool) -> u8 needs { std.sys.Stdio, StageSys } {
     std.sys.Stdio.eprintln(why)
+    // Nobody sees the line above when the game was opened from the Finder.
+    if in_app { StageSys.alert(std.bytes.of_str(why)) }
     1
+}
+
+/// The renders: inside the app if this is one, or else in the current folder.
+priv fn assets_dir() -> str needs { std.sys.Process } {
+    let own = std.sys.Process.self_path() ?? return LOOSE
+    let mark = "/Contents/MacOS/"
+    let parts = own.split(mark)
+    if parts.len() < 2 { return LOOSE }
+    let tail = "$mark${parts[parts.len() - 1]}"
+    own.replace(tail, "/Contents/Resources/assets")
 }
 
 pub fn load_table(dir: str) -> Table needs { std.sys.Fs } fails { std.sys.IoError, std.Malformed, std.json.Bad } {
