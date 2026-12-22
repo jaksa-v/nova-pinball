@@ -1,16 +1,34 @@
 # Nova Pinball
 
-A pinball table modelled and lit in Blender, played live in Blood.
+A pinball game for the Mac. The table is modelled and lit in Blender, and played live in [Blood](https://github.com/anomalyco/blood), with a chrome ball that reflects everything around it.
+
+![The table in the Synthwave theme](docs/synthwave.jpg)
+
+| Daylight | Jungle | Inferno |
+|---|---|---|
+| ![Daylight](docs/daylight.jpg) | ![Jungle](docs/jungle.jpg) | ![Inferno](docs/inferno.jpg) |
+
+There are eight themes in all.
+
+## Play
+
+You need a Mac with Apple Silicon, macOS 15 or later, and [Blood](https://github.com/anomalyco/blood#get-started).
+
+```sh
+git clone https://github.com/jaksa-v/nova-pinball
+cd nova-pinball
+blood build -o pinball && ./pinball
+```
+
+Run it from this folder, because it loads `assets/`. The download is about 85 MB, nearly all of it the rendered table.
+
+To make a normal app you can open from Applications, which also needs Xcode for the icon:
 
 ```sh
 mac/package.sh --install
 ```
 
-This builds `dist/Nova Pinball.app` and copies it to Applications. Leave out `--install` to only build it. The app holds everything it needs, about 190 MB. It needs macOS 15 or later.
-
-While working on the game, `blood build -o pinball && ./pinball` is quicker. Run that from this folder, because it loads `assets/`.
-
-The app is signed for this Mac only. To give it to other people without a security warning, set `SIGN_ID` to an Apple "Developer ID Application" identity when packaging, then have Apple notarize the result.
+That signs the app for your own Mac only. To give it to other people without a security warning, set `SIGN_ID` to an Apple "Developer ID Application" identity when packaging, then have Apple notarize the result.
 
 | Key | Does |
 |---|---|
@@ -70,7 +88,7 @@ To add a theme, add it to the list in `lights.blood`.
 
 ## Changing the table
 
-Edit `blender/layout.js` (shapes, lamps, also used for collisions) or `blender/build.js` (models, materials). Then render, which takes about ten minutes:
+Rendering uses Blender through [Baku](https://github.com/anomalyco/baku) (`ba`). Edit `blender/layout.js` (shapes, lamps, also used for collisions) or `blender/build.js` (models, materials). Then render, which takes about ten minutes:
 
 ```sh
 blender/ba.sh build.js
@@ -81,8 +99,12 @@ python3 blender/pack.py --parts blender/out/parts assets
 ba --session pinball session.shutdown
 ```
 
-`blender/icon.js` renders the app's icon; run it the same way in a session of its own.
+To redo the app's icon, run `SESSION=icon blender/ba.sh icon.js`, which uses a Blender session of its own.
 
 Always pack the parts after the table, because they are stored as changes to it. To redo only some of it, run `blender/ba.sh open.js` first, then `layers.js` with `"only":"probes"` for just the 360° pictures, or `physics.js` for just the collision shapes.
 
 Run the tests with `blood test --release`.
+
+## Licence
+
+[MIT](LICENSE)

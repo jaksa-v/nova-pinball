@@ -1,7 +1,7 @@
 // Renders one linear picture per lamp group, a position map, and the surround views the ball reflects.
 // params: {percentage, samples, out, only: 'probes' to redo just the surround views}
 const pct = params.percentage ?? 100, samples = params.samples ?? 384, out = params.out ?? 'blender/out/full';
-const scene = C.scene, cy = scene.cycles, cam = scene.camera, dir = '/Users/jaksa/Code/pinball/' + out;
+const scene = C.scene, cy = scene.cycles, cam = scene.camera, dir = params.root + '/' + out;
 const GROUPS = ['room', 'neon', 'bumper_0', 'bumper_1', 'bumper_2', 'slings', 'inserts_a', 'inserts_b'];
 const PROBES = [[-0.25, 2.4], [-0.25, -0.9], [-0.25, -3.25], [2.38, 0.6], [2.38, -3.6]]; // the last two stand in the plunger lane
 const all = params.only !== 'probes';

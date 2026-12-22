@@ -64,5 +64,5 @@ const cam = D.objects.new('cam', D.cameras.new('cam')); root.objects.link(cam); 
 cam.location = [0, -1.1, 6]; cam.rotation_euler = Vector([0, .02, .1]).sub(cam.location).to_track_quat('-Z', 'Y').to_euler(); cam.data.lens = 36 / 2.12 * 6; 
 scene.render.engine = 'CYCLES'; const cy = scene.cycles; cy.device = 'GPU'; cy.use_denoising = true; cy.sample_clamp_indirect = 8;
 scene.view_settings.view_transform = 'Standard';
-const path = '/Users/jaksa/Code/pinball/' + (params.out ?? 'mac/AppIcon.icon/Assets/ball.png');
+const path = params.root + '/' + (params.out ?? 'mac/AppIcon.icon/Assets/ball.png');
 return (await ba.render.frame({path, attach: 'none', percentage: 100, samples: params.samples ?? 512, bloom: {threshold: 1, strength: .4, size: 7}})).render_ms;

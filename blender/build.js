@@ -241,5 +241,5 @@ cy.device = 'GPU'; cy.samples = 96; cy.use_denoising = true; cy.use_adaptive_sam
 cy.max_bounces = 10; cy.transmission_bounces = 8; cy.sample_clamp_indirect = 8; cy.caustics_reflective = false; cy.caustics_refractive = false; cy.blur_glossy = .3;
 scene.view_settings.view_transform = 'Filmic'; 
 fs.write('assets/layout.json', JSON.stringify(L.physics()));
-await ba.session.save({path: '/Users/jaksa/Code/pinball/blender/table.blend'});
+await ba.session.save({path: params.root + '/blender/table.blend'});
 return {objects: Array.from(D.objects).length, lens: cam.data.lens, shift: cam.data.shift_y};

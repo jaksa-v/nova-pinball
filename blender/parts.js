@@ -1,7 +1,7 @@
 // Renders the moving parts at every position, in the light of every lamp group: just the patch of the
 // picture each one can change. params: {samples, out, groups, only}
 import * as L from './layout.js';
-const samples = params.samples ?? 256, out = params.out ?? 'blender/out/parts', dir = '/Users/jaksa/Code/pinball/' + out;
+const samples = params.samples ?? 256, out = params.out ?? 'blender/out/parts', dir = params.root + '/' + out;
 const scene = C.scene, cy = scene.cycles, r = scene.render, W = 1280, H = 1680;
 const GROUPS = params.groups ?? ['room', 'neon', 'bumper_0', 'bumper_1', 'bumper_2', 'slings', 'inserts_a', 'inserts_b'];
 fs.write(out + '/.keep', '');
