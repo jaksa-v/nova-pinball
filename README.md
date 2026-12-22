@@ -28,7 +28,15 @@ To make a normal app you can open from Applications, which also needs Xcode for 
 mac/package.sh --install
 ```
 
-That signs the app for your own Mac only. To give it to other people without a security warning, set `SIGN_ID` to an Apple "Developer ID Application" identity when packaging, then have Apple notarize the result.
+To make a disk image to give to friends, which lands in `dist/Nova Pinball.dmg`:
+
+```sh
+mac/dmg.sh
+```
+
+They open it and drag the game into Applications. They need a Mac with Apple Silicon and macOS 15 or later, but not Blood.
+
+If you have a paid Apple developer account, the script has Apple check the image, so it opens without a warning. The top of `mac/dmg.sh` says how to set that up. Otherwise macOS says the app was "Not Opened" the first time. Click Done (not Move to Trash), open System Settings › Privacy & Security, scroll down and click Open Anyway.
 
 | Key | Does |
 |---|---|

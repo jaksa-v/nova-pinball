@@ -1,12 +1,13 @@
 #!/bin/sh
 # Builds dist/Nova Pinball.app: the game, its assets and its icon in one double-clickable app.
 # usage: mac/package.sh [--install]   (--install also copies it to /Applications)
-# Set SIGN_ID to a "Developer ID Application" identity to sign it for other people's Macs.
+# Signs with the "Developer ID Application" certificate in the keychain (or SIGN_ID), or else for this Mac only.
 set -eu
 cd "$(dirname "$0")/.."
 VERSION=$(sed -n 's/^ *version: "\(.*\)".*/\1/p' package.blood)
 export MACOSX_DEPLOYMENT_TARGET=15.0
 NAME="Nova Pinball.app"
+: "${SIGN_ID=$(security find-identity -v -p codesigning | sed -n 's/.*"\(Developer ID Application: .*\)"$/\1/p' | head -1)}"
 WORK=$(mktemp -d)
 trap 'rm -rf "$WORK"' EXIT
 APP="$WORK/$NAME"
