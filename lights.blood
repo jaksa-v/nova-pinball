@@ -1,0 +1,190 @@
+/// The lighting: themes, and how bright and what colour every lamp is right now.
+namespace pinball
+
+/// Lamp groups, in the order Blender rendered them. The last two are the playfield lamps.
+pub const GROUPS: u64 = 8
+pub const LAMPS: u64 = 30
+/// The first playfield lamp of each kind, in layout.js's order.
+pub const RING_LAMP: u64 = 0
+pub const STAR_LAMP: u64 = 12
+pub const LANE_LAMP: u64 = 13
+pub const ARROW_LAMP: u64 = 16
+pub const SIDE_LAMP: u64 = 22
+pub const CHEVRON_LAMP: u64 = 26
+
+/// A lamp colour: hue in turns round the colour wheel, and how saturated it is.
+@derive(Copy)
+pub struct Tint { pub hue: f32, pub sat: f32 = 1.0 }
+
+pub struct Theme {
+    pub name: str
+    /// The room's brightness and colour.
+    pub room: f32
+    pub air: [f32; 3] = [1.0, 0.96, 0.92]
+    pub neon: f32 = 0.86
+    /// The neon tube runs from one colour to the other.
+    pub left: Tint
+    pub right: Tint
+    pub caps: [Tint; 3]
+    pub cap: f32 = 0.3
+    /// Slingshots.
+    pub sling: Tint
+    /// The two sets of playfield lamps.
+    pub lamp_a: Tint
+    pub lamp_b: Tint
+    pub lamp: f32 = 0.8
+}
+
+pub fn themes() -> Vec<Theme> {
+    [
+        Theme { name: "Midnight", room: 0.24, left: Tint { hue: 0.9 }, right: Tint { hue: 0.9 }, caps: [Tint { hue: 0.52 }, Tint { hue: 0.78 }, Tint { hue: 0.92 }], sling: Tint { hue: 0.09 }, lamp_a: Tint { hue: 0.1 }, lamp_b: Tint { hue: 0.9 } }
+        Theme { name: "Sunset", room: 0.45, left: Tint { hue: 0.045 }, right: Tint { hue: 0.045 }, caps: [Tint { hue: 0.99 }, Tint { hue: 0.09 }, Tint { hue: 0.93 }], sling: Tint { hue: 0.1 }, lamp_a: Tint { hue: 0.1 }, lamp_b: Tint { hue: 0.03 } }
+        Theme { name: "Arctic", room: 0.45, air: [0.86, 0.96, 1.1], left: Tint { hue: 0.54 }, right: Tint { hue: 0.54 }, caps: [Tint { hue: 0.48 }, Tint { hue: 0.58 }, Tint { hue: 0.66 }], cap: 0.25, sling: Tint { hue: 0.5 }, lamp_a: Tint { hue: 0.5 }, lamp_b: Tint { hue: 0.58, sat: 0.7 } }
+        Theme { name: "Daylight", room: 2.0, neon: 0.2, left: Tint { hue: 0.12 }, right: Tint { hue: 0.12 }, caps: [Tint { hue: 0.1 }, Tint { hue: 0.03 }, Tint { hue: 0.55 }], cap: 0.2, sling: Tint { hue: 0.1 }, lamp_a: Tint { hue: 0.09 }, lamp_b: Tint { hue: 0.0 }, lamp: 1.1 }
+        Theme { name: "Synthwave", room: 0.2, air: [0.9, 0.8, 1.2], neon: 1.0, left: Tint { hue: 0.9 }, right: Tint { hue: 0.53 }, caps: [Tint { hue: 0.9 }, Tint { hue: 0.53 }, Tint { hue: 0.75 }], sling: Tint { hue: 0.76 }, lamp_a: Tint { hue: 0.53 }, lamp_b: Tint { hue: 0.9 } }
+        Theme { name: "Jungle", room: 0.4, air: [0.9, 1.05, 0.8], left: Tint { hue: 0.36 }, right: Tint { hue: 0.2 }, caps: [Tint { hue: 0.33 }, Tint { hue: 0.13 }, Tint { hue: 0.42 }], sling: Tint { hue: 0.14 }, lamp_a: Tint { hue: 0.13 }, lamp_b: Tint { hue: 0.35 } }
+        Theme { name: "Candy", room: 1.1, air: [1.08, 0.95, 1.0], neon: 0.8, left: Tint { hue: 0.93, sat: 0.85 }, right: Tint { hue: 0.45, sat: 0.85 }, caps: [Tint { hue: 0.45, sat: 0.8 }, Tint { hue: 0.94, sat: 0.8 }, Tint { hue: 0.13, sat: 0.8 }], sling: Tint { hue: 0.92 }, lamp_a: Tint { hue: 0.93, sat: 0.9 }, lamp_b: Tint { hue: 0.46, sat: 0.9 } }
+        Theme { name: "Inferno", room: 0.16, air: [1.2, 0.85, 0.7], neon: 1.0, left: Tint { hue: 0.0 }, right: Tint { hue: 0.0 }, caps: [Tint { hue: 0.0 }, Tint { hue: 0.02 }, Tint { hue: 0.06 }], sling: Tint { hue: 0.02 }, lamp_a: Tint { hue: 0.07 }, lamp_b: Tint { hue: 0.0 } }
+    ]
+}
+
+/// The colour in linear light, scaled to `level`.
+pub fn Tint.light(t: Tint, level: f32) -> [f32; 3] {
+    [channel(t, 0.0) * level, channel(t, 0.6666667) * level, channel(t, 0.3333333) * level]
+}
+
+priv fn channel(t: Tint, shift: f32) -> f32 {
+    let k = std.f32.fract(t.hue + shift) * 6.0
+    let v = std.f32.clamp(std.f32.abs(k - 3.0) - 1.0, 0.0, 1.0)
+    1.0 - t.sat + t.sat * (0.03 + 0.97 * v * v)
+}
+
+/// Every colour the picture needs.
+@derive(Copy)
+pub struct Glow {
+    pub gains: [[f32; 3]; 8] = [[0.0; 3]; 8]
+    pub neon_right: [f32; 3] = [0.0; 3]
+    pub lamps: [[f32; 3]; 30] = [[0.0; 3]; 30]
+}
+
+pub struct Desk {
+    pub themes: Vec<Theme>
+    pub picked: u64 = 0
+    /// Fades from one theme to the next: the theme colours in use, before flashes.
+    pub base: Glow = Glow {}
+    /// Flashes: 1 when just hit, fading to 0.
+    pub caps: [f32; 3] = [0.0; 3]
+    pub slings: [f32; 2] = [0.0; 2]
+    pub sides: [f32; 4] = [0.0; 4]
+    /// Seconds left of a light show.
+    pub show: f32 = 0.0
+    /// How bright each playfield lamp is. Real bulbs take a moment to warm up and cool down.
+    pub warmth: [f32; 30] = [0.0; 30]
+    pub clock: f32 = 0.0
+}
+
+pub fn Desk.new(picked: u64) -> Desk {
+    let d = Desk { themes: themes() }
+    d.pick(picked)
+    d.base = d.themes[d.picked].glow()
+    d
+}
+
+pub fn Desk.pick(mut d: Desk, i: u64) { d.picked = std.num.min(i, d.themes.len() - 1) }
+
+pub fn Desk.react(mut d: Desk, e: Event) {
+    match e {
+        .Bumper(i) => d.caps[i] = 1.0
+        .Sling(i) => d.slings[i] = 1.0
+        .Side(i) => d.sides[i] = 1.0
+        .Kick(i) => d.sides[i + 2] = 1.0
+        .Target(_) | .Lane(_) | .Saved | .BallLost | .Ready(_) => {}
+        .Multiplier => d.show = 1.2
+        .Ring => d.show = 1.8
+        .Nova => d.show = 3.5
+        .GameOver | .Tilt => d.show = 0.0
+    }
+}
+
+/// Fades flashes and moves every lamp toward what the rules want lit.
+pub fn Desk.advance(mut d: Desk, s: Score, table: Table, dt: f32) {
+    // Wraps every 60 seconds; every blink rate below is a whole number of 1/60 Hz.
+    d.clock = d.clock + dt
+    if d.clock >= 60.0 { d.clock -= 60.0 }
+    for i in 0..3u64 { d.caps[i] *= std.f32.exp(-dt / 0.16) }
+    for i in 0..2u64 { d.slings[i] *= std.f32.exp(-dt / 0.12) }
+    for i in 0..4u64 { d.sides[i] *= std.f32.exp(-dt / 0.5) }
+    d.show = std.f32.max(d.show - dt, 0.0)
+    for i in 0..LAMPS {
+        let want = d.wanted(s, table.lamps[i], i)
+        d.warmth[i] += (want - d.warmth[i]) * (1.0 - std.f32.exp(-dt / 0.045))
+    }
+    let to = d.themes[d.picked].glow()
+    let k = 1.0 - std.f32.exp(-dt / 0.14)
+    for g in 0..GROUPS { d.base.gains[g] = toward(d.base.gains[g], to.gains[g], k) }
+    d.base.neon_right = toward(d.base.neon_right, to.neon_right, k)
+}
+
+priv fn toward(a: [f32; 3], b: [f32; 3], k: f32) -> [f32; 3] {
+    [a[0] + (b[0] - a[0]) * k, a[1] + (b[1] - a[1]) * k, a[2] + (b[2] - a[2]) * k]
+}
+
+/// A smooth pulse between 0 and 1, `hz` times a second.
+priv fn Desk.pulse(d: Desk, hz: f32, offset: f32) -> f32 {
+    0.5 + 0.5 * std.f32.sin((d.clock * hz + offset) * std.f32.TAU)
+}
+
+priv fn Desk.wanted(d: Desk, s: Score, l: Lamp, i: u64) -> f32 {
+    if d.show > 0.0 { return if d.pulse(3.0, l.y * 0.35 + std.f32.abs(l.x + 0.25) * 0.2) > 0.5 { 1.3 } else { 0.0 } }
+    if s.tilted { return 0.0 }
+    if !s.playing() {
+        // Nobody is playing: waves run up the table and round the ring.
+        if i < RING { return std.f32.pow(d.pulse(0.5, i.to_f32() / 12.0 * 2.0), 3.0) }
+        return std.f32.pow(d.pulse(0.5, 0.0 - l.y * 0.18), 3.0)
+    }
+    if i < STAR_LAMP { return if i < s.ring { 1.0 } else if i == s.ring { 0.3 * d.pulse(2.0, 0.0) } else { 0.004 } }
+    if i == STAR_LAMP {
+        let hit: f32 = 0.0
+        for t in s.targets { if t { hit += 1.0 } }
+        // One target to go: the star blinks.
+        return if hit >= 5.0 { if d.pulse(4.0, 0.0) > 0.5 { 1.2 } else { 0.1 } } else { 0.004 + hit * 0.03 }
+    }
+    if i < ARROW_LAMP { return if s.lanes[i - LANE_LAMP] { 1.0 } else { 0.004 } }
+    if i < SIDE_LAMP { return if s.targets[i - ARROW_LAMP] { 1.0 } else { 0.004 } }
+    if i < CHEVRON_LAMP {
+        // The outer lanes' lamps stay lit while their kickback is ready.
+        let k = i - SIDE_LAMP
+        return (if k >= 2 && s.kicks[k - 2] { 0.8 } else { 0.004 }) + d.sides[k] * 1.4
+    }
+    // The arrows between the flippers run while a lost ball would come back.
+    if s.save > 0.0 { std.f32.pow(d.pulse(2.0, 0.0 - (i - CHEVRON_LAMP).to_f32() * 0.25), 2.0) } else { 0.005 }
+}
+
+/// A theme's colours with nothing flashing.
+pub fn Theme.glow(t: Theme) -> Glow {
+    let g = Glow {}
+    g.gains[0] = [t.air[0] * t.room, t.air[1] * t.room, t.air[2] * t.room]
+    g.gains[1] = t.left.light(t.neon)
+    g.neon_right = t.right.light(t.neon)
+    for i in 0..3u64 { g.gains[2 + i] = t.caps[i].light(t.cap) }
+    g.gains[5] = t.sling.light(t.cap)
+    g.gains[6] = t.lamp_a.light(t.lamp)
+    g.gains[7] = t.lamp_b.light(t.lamp)
+    g
+}
+
+/// The colours to draw this frame with.
+pub fn Desk.glow(d: Desk, table: Table) -> Glow {
+    let g = d.base
+    for i in 0..3u64 { g.gains[2 + i] = scaled(g.gains[2 + i], 1.0 + d.caps[i] * 9.0) }
+    g.gains[5] = scaled(g.gains[5], 1.0 + std.f32.max(d.slings[0], d.slings[1]) * 11.0)
+    if d.show > 0.0 {
+        let k = 0.55 + 0.75 * d.pulse(3.0, 0.0)
+        g.gains[1] = scaled(g.gains[1], k)
+        g.neon_right = scaled(g.neon_right, 1.85 - k)
+    }
+    for i in 0..LAMPS { g.lamps[i] = scaled(g.gains[6 + table.lamps[i].group], d.warmth[i]) }
+    g
+}
+
+priv fn scaled(c: [f32; 3], k: f32) -> [f32; 3] { [c[0] * k, c[1] * k, c[2] * k] }

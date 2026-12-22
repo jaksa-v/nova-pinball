@@ -1,0 +1,155 @@
+/// Every sound in the game, synthesized when it starts.
+namespace pinball
+
+@derive(Copy, Eq, Show)
+pub enum Sound { Roll, FlipUp, FlipDown, Bumper0, Bumper1, Bumper2, Sling, Target, Lane, Side, Knock, Launch, Pull, Drain, Saved, Multiplier, Ring, Nova, Over, Start, Kick, Ready, Tilt }
+
+pub const SOUNDS: [Sound; 23] = [.Roll, .FlipUp, .FlipDown, .Bumper0, .Bumper1, .Bumper2, .Sling, .Target, .Lane, .Side, .Knock, .Launch, .Pull, .Drain, .Saved, .Multiplier, .Ring, .Nova, .Over, .Start, .Kick, .Ready, .Tilt]
+
+pub fn Sound.id(s: Sound) -> u64 {
+    for i in 0..SOUNDS.len() { if SOUNDS[i] == s { return i } }
+    0
+}
+
+/// Notes of A major pentatonic from A4, so anything that rings together sounds good together.
+priv const NOTES: [f64; 11] = [440.0, 493.88, 554.37, 659.26, 739.99, 880.0, 987.77, 1108.73, 1318.51, 1479.98, 1760.0]
+
+/// Stereo samples at 48 kHz.
+pub fn Sound.samples(s: Sound) -> Vec<f32> {
+    match s {
+        .Roll => rolling()
+        .FlipUp => cue(140.0, 0.5) { mut t =>
+            t.tap(0, 170.0, 0.45, 70.0, 0.9, 0.0, 0.9)
+            t.strike(0, .Wood, 310.0, 60.0, 0.9, 0.0, 0.5)
+        }
+        .FlipDown => cue(110.0, 0.22) { mut t =>
+            t.tap(0, 120.0, 0.6, 60.0, 0.5, 0.0, 0.8)
+            t.strike(0, .Wood, 220.0, 45.0, 0.4, 0.0, 0.3)
+        }
+        .Bumper0 => bumper(NOTES[5])
+        .Bumper1 => bumper(NOTES[7])
+        .Bumper2 => bumper(NOTES[3])
+        .Sling => cue(200.0, 0.55) { mut t =>
+            t.tap(0, 240.0, 0.4, 80.0, 1.0, 0.0, 0.9)
+            t.strike(0, .Wood, 480.0, 90.0, 1.2, 0.0, 0.7)
+            t.sweep(0, 60.0, 5200.0, 1400.0, 1.2, 0.0, 0.0, 0.25)
+        }
+        .Target => cue(520.0, 0.5) { mut t =>
+            t.strike(0, .Metal, 620.0, 160.0, 1.0, 0.0, 0.5)
+            t.chime(0, NOTES[8], 480.0, 0.4, 0.0, 0.5)
+            t.chime(at(60.0), NOTES[10], 420.0, 0.3, 0.0, 0.4)
+        }
+        .Lane => cue(620.0, 0.36) { mut t =>
+            t.chime(0, NOTES[6], 350.0, 0.3, -0.2, 0.6)
+            t.chime(at(70.0), NOTES[8], 520.0, 0.3, 0.2, 0.6)
+        }
+        .Side => cue(420.0, 0.3) { mut t => t.chime(0, NOTES[3], 400.0, 0.5, 0.0, 0.7) }
+        .Knock => cue(90.0, 0.4) { mut t =>
+            t.strike(0, .Metal, 1450.0, 70.0, 0.7, 0.0, 0.6)
+            t.tap(0, 330.0, 0.7, 40.0, 0.6, 0.0, 0.4)
+        }
+        .Launch => cue(420.0, 0.6) { mut t =>
+            t.tap(0, 110.0, 0.5, 120.0, 1.0, 0.0, 1.0)
+            t.strike(0, .Metal, 260.0, 260.0, 0.6, 0.0, 0.5)
+            t.sweep(0, 380.0, 500.0, 3400.0, 1.4, 0.4, 0.1, 0.35)
+        }
+        .Pull => cue(60.0, 0.16) { mut t => t.strike(0, .Metal, 900.0, 40.0, 0.5, 0.0, 0.6) }
+        .Drain => cue(1100.0, 0.5) { mut t =>
+            t.glide_tone(0, 900.0, 420.0, 80.0, 0.0, 0.0, 0.7)
+            t.tap(at(30.0), 90.0, 0.5, 200.0, 0.4, 0.0, 0.7)
+            t.sweep(0, 800.0, 1800.0, 200.0, 1.0, 0.0, 0.0, 0.2)
+        }
+        .Saved => run([3, 5, 8], 90.0, 0.5)
+        .Multiplier => run([5, 7, 8, 10], 75.0, 0.5)
+        .Ring => run([3, 5, 7, 8, 10, 8, 10], 70.0, 0.55)
+        .Nova => cue(2600.0, 0.7) { mut t =>
+            for i in 0..14u64 {
+                let n = i % 5 + i / 5 * 3
+                t.chime(at(i.to_f64() * 85.0), NOTES[std.num.min(n, 10)], 700.0, 0.4, (i % 3).to_f32() * 0.4 - 0.4, 0.4)
+            }
+            for n in [0u64, 2, 3, 5] { t.strike(at(1200.0), .Bell, NOTES[n], 1300.0, 0.8, 0.0, 0.4) }
+            t.sub_lock(at(1200.0), 110.0, 55.0, 900.0, 0.7)
+        }
+        .Over => cue(2200.0, 0.55) { mut t =>
+            let down: [u64; 4] = [8, 7, 5, 3]
+            for i in 0..4u64 { t.strike(at(i.to_f64() * 220.0), .Bell, NOTES[down[i]], 900.0, 0.5, 0.0, 0.5) }
+            t.strike(at(900.0), .Bell, 220.0, 1200.0, 0.4, 0.0, 0.7)
+        }
+        .Start => run([0, 3, 5, 8, 10], 95.0, 0.5)
+        .Kick => cue(480.0, 0.62) { mut t =>
+            t.tap(0, 130.0, 0.4, 120.0, 1.0, 0.0, 1.0)
+            t.strike(0, .Metal, 340.0, 200.0, 0.7, 0.0, 0.5)
+            t.chime(at(40.0), NOTES[5], 300.0, 0.3, 0.0, 0.4)
+            t.chime(at(110.0), NOTES[8], 320.0, 0.3, 0.0, 0.4)
+        }
+        .Ready => run([5, 8], 110.0, 0.42)
+        .Tilt => cue(1100.0, 0.5) { mut t =>
+            t.glide_tone(0, 1000.0, 150.0, 52.0, 0.0, 0.0, 0.9)
+            t.tap(0, 80.0, 0.5, 220.0, 0.7, 0.0, 0.8)
+        }
+    }
+}
+
+priv fn at(ms: f64) -> u64 { audio.ms_to_ns(ms) }
+
+priv fn bumper(hz: f64) -> Vec<f32> {
+    cue(480.0, 0.62) { mut t =>
+        t.tap(0, 150.0, 0.4, 110.0, 0.9, 0.0, 1.0)
+        t.strike(0, .Bell, hz, 420.0, 1.0, 0.0, 0.55)
+        t.chime(0, hz * 2.0, 260.0, 0.2, 0.0, 0.2)
+    }
+}
+
+/// A quick run of bell notes.
+priv fn run(notes: [u64], gap_ms: f64, peak: f32) -> Vec<f32> {
+    cue(notes.len().to_f64() * gap_ms + 700.0, peak) { mut t =>
+        for i in 0..notes.len() {
+            let start = at(i.to_f64() * gap_ms)
+            t.strike(start, .Bell, NOTES[notes[i]], 600.0, 0.9, 0.0, 0.5)
+            t.chime(start, NOTES[notes[i]] * 2.0, 300.0, 0.2, 0.0, 0.2)
+        }
+    }
+}
+
+/// Renders a cue and scales its loudest sample to `peak`.
+@inline
+priv fn cue(ms: f64, peak: f32, play: |mut audio.sfx.Track|) -> Vec<f32> {
+    let t = audio.sfx.Track.new(audio.ms_to_ns(ms), audio.SR)
+    play(mut t)
+    // The last few milliseconds fade, so no clip ends on a click.
+    let n = t.samples.len()
+    let tail = std.num.min(n, 960)
+    for i in 0..tail { t.samples[n - 1 - i] *= i.to_f32() / tail.to_f32() }
+    peak_to(mut t.samples, peak)
+    let b = t.to_buffer()
+    move b.samples
+}
+
+priv fn peak_to(mut x: Vec<f32>, peak: f32) {
+    let top: f32 = 0.00001
+    for v in x { top = std.f32.max(top, std.f32.abs(v)) }
+    for v in mut x { v *= peak / top }
+}
+
+/// A steel ball on lacquered wood: two bands of noise that loop without a seam.
+priv fn rolling() -> Vec<f32> {
+    let n: u64 = 96_000
+    let fade: u64 = 9_600
+    let t = audio.sfx.Track.new(audio.ms_to_ns(2300.0), audio.SR)
+    let low = audio.sfx.biquad_bandpass(48000.0, 170.0, 0.8)
+    let high = audio.sfx.biquad_bandpass(48000.0, 950.0, 1.6)
+    let raw: Vec<f32> = []
+    for _i in 0..n + fade {
+        let x = t.white_noise()
+        raw.push((low.step(x) + high.step(x) * 0.35).to_f32())
+    }
+    let out: Vec<f32> = []
+    for i in 0..n {
+        // The start blends into what follows the end.
+        let v = if i < fade { let k = i.to_f32() / fade.to_f32(); raw[i] * std.f32.sqrt(k) + raw[n + i] * std.f32.sqrt(1.0 - k) } else { raw[i] }
+        out.push(v)
+        out.push(v)
+    }
+    peak_to(mut out, 0.5)
+    out
+}

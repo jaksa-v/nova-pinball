@@ -1,0 +1,15 @@
+.blood/
+*.exe
+*.dll
+*.pdb
+*.lib
+*.exp
+*.o
+*.obj
+/pinball
+# Rebuilt by blender/build.js and the render scripts, and by package-mac.sh
+/blender/out/
+/blender/*.blend
+/blender/*.blend1
+/dist/
+.DS_Store

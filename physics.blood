@@ -1,0 +1,261 @@
+/// The ball and everything that moves or stops it. Distances are in table units (the ball's
+/// radius is 0.16), x is right and y is up the table.
+namespace pinball
+
+@derive(std.Json)
+pub struct Wall {
+    pub kind: str
+    /// Half the wall's thickness.
+    pub r: f32
+    /// How much speed survives a square hit.
+    pub bounce: f32
+    pub pts: Vec<Vec<f32>>
+}
+
+@derive(std.Json, Copy)
+pub struct Bumper { pub x: f32, pub y: f32, pub r: f32 }
+
+/// A flipper: a tapered bar turning about x, y.
+@derive(std.Json, Copy)
+pub struct Flipper {
+    pub x: f32
+    pub y: f32
+    pub len: f32
+    /// Its half width at the pivot and at the tip.
+    pub r0: f32
+    pub r1: f32
+    /// Its angle at rest, and how far it turns when pressed.
+    pub rest: f32
+    pub swing: f32
+}
+
+@derive(std.Json, Copy)
+pub struct Plunger { pub x: f32, pub y: f32, pub pull: f32 }
+
+@derive(std.Json, Copy)
+pub struct Lamp { pub x: f32, pub y: f32, pub group: u64 }
+
+/// The table's shape, as Blender exported it.
+@derive(std.Json)
+pub struct Table {
+    pub ball: f32
+    pub walls: Vec<Wall>
+    pub bumpers: Vec<Bumper>
+    pub flippers: Vec<Flipper>
+    pub plunger: Plunger
+    pub lamps: Vec<Lamp>
+}
+
+@derive(Copy, Eq, Show)
+pub enum Part { Bumper(u64), Sling(u64), Target(u64), Lane(u64), Side(u64), Kick(u64), Wall, Drain }
+
+/// Something the ball touched, and how hard.
+@derive(Copy, Show)
+pub struct Hit {
+    pub part: Part
+    pub x: f32
+    pub speed: f32
+    /// The ball came straight off a swinging flipper.
+    pub aimed: bool = false
+}
+
+@derive(Copy)
+pub struct Ball { pub at: math.Vec2, pub vel: math.Vec2 }
+
+/// Everything that moves. Flippers are 0 left and 1 right.
+@derive(Copy)
+pub struct Motion {
+    pub ball: Ball
+    /// How far each flipper is up, 0 to 1.
+    pub turn: [f32; 2] = [0.0; 2]
+    pub held: [bool; 2] = [false; 2]
+    /// How far the plunger is back, 0 to 1.
+    pub pull: f32 = 0.0
+    pub pulling: bool = false
+    /// The kickbacks that are ready to save a ball from the left and right outer lanes.
+    pub kick: [bool; 2] = [false; 2]
+    /// The ball has touched nothing since a flipper swung at it.
+    pub aimed: bool = false
+}
+
+/// Physics steps per second. The ball moves at most a fifth of its radius in one.
+pub const STEPS: u64 = 960
+/// Left of this is the main field, right of it the plunger lane.
+pub const LANE_X: f32 = 2.15
+
+priv const DT: f32 = 0.00104166667
+/// Gravity along the sloping playfield.
+priv const PULL: f32 = 8.5
+priv const TOP_SPEED: f32 = 30.0
+priv const BUMPER_KICK: f32 = 8.5
+priv const SLING_KICK: f32 = 7.5
+/// Hits slower than this roll instead of bouncing or setting anything off.
+priv const SOFT: f32 = 0.6
+priv const DRAIN_Y: f32 = -4.75
+/// Full swings per second, going up and falling back.
+priv const FLIP_UP: f32 = 23.0
+priv const FLIP_DOWN: f32 = 11.0
+priv const FLIP_BOUNCE: f32 = 0.4
+/// The fastest a flipper can send the ball, even one pinched against its pivot.
+priv const FLIP_TOP: f32 = 17.0
+/// Seconds to draw the plunger all the way back.
+priv const PULL_S: f32 = 1.3
+/// How fast a kickback sends the ball back up its lane.
+priv const KICK: math.Vec2 = math.Vec2 { x: 0.0, y: 11.0 }
+priv const KICK_Y: f32 = -3.1
+/// The outer lanes: left of the first, or between the second and the plunger lane.
+priv const OUTER: [f32; 2] = [-2.2, 1.7]
+/// Rollover switches, by where the ball crosses them.
+priv const TOP_LANES: [f32; 3] = [-0.85, -0.25, 0.35]
+priv const TOP_LANE_Y: f32 = 3.28
+priv const SIDE_LANES: [f32; 4] = [-1.965, 1.465, -2.405, 1.905]
+priv const SIDE_LANE_Y: f32 = -1.75
+
+pub fn Table.rack(t: Table) -> Motion {
+    Motion { ball: Ball { at: math.Vec2.new(t.plunger.x, t.plunger.y + t.ball), vel: math.Vec2.new(0.0, 0.0) } }
+}
+
+pub fn Ball.in_lane(b: Ball) -> bool { b.at.x > LANE_X && b.at.y < 1.8 }
+
+/// The ball is sitting on the plunger.
+pub fn Table.ready(t: Table, m: Motion) -> bool {
+    m.ball.in_lane() && m.ball.at.y < t.plunger.y + t.ball + 0.05 && m.ball.vel.length() < 0.5
+}
+
+/// Lets go of the plunger. A tap reaches the bumpers, a quarter to a half of a pull the top lanes, and
+/// a full one sends the ball right round the arch.
+pub fn Table.release(t: Table, mut m: Motion) -> bool {
+    let shot = t.ready(m)
+    if shot { m.ball.vel = math.Vec2.new(0.0, 11.6 + 1.9 * m.pull) }
+    m.pulling = false
+    shot
+}
+
+/// Advances one step, reporting everything the ball touches.
+pub fn Table.step(t: Table, mut m: Motion, mut hits: Vec<Hit>) {
+    let spin: [f32; 2] = [0.0; 2]
+    for i in 0..2u64 {
+        let before = m.turn[i]
+        m.turn[i] = std.f32.clamp(before + (if m.held[i] { FLIP_UP } else { 0.0 - FLIP_DOWN }) * DT, 0.0, 1.0)
+        spin[i] = (m.turn[i] - before) / DT * t.flippers[i].swing
+    }
+    m.pull = std.f32.clamp(m.pull + (if m.pulling { 1.0 / PULL_S } else { -25.0 }) * DT, 0.0, 1.0)
+
+    let b = m.ball
+    let from = b.at
+    let seen = hits.len()
+    let aimed = m.aimed
+    b.vel.y -= PULL * DT
+    let speed = b.vel.length()
+    if speed > TOP_SPEED { b.vel = b.vel.scale(TOP_SPEED / speed) }
+    b.at = b.at.add(b.vel.scale(DT))
+
+    let slings: u64 = 0
+    let targets: u64 = 0
+    for w in t.walls {
+        let sling = w.kind == "sling"
+        let target = w.kind == "target"
+        if sling { slings += 1 }
+        if target { targets += 1 }
+        // The gate lets the ball out of the lane and never back in.
+        if w.kind == "gate" && (b.vel.y > 0.0 || b.at.x < LANE_X) { continue }
+        for i in 1..w.pts.len() {
+            let a = math.Vec2.new(w.pts[i - 1][0], w.pts[i - 1][1])
+            let z = math.Vec2.new(w.pts[i][0], w.pts[i][1])
+            let near = a.lerp(z, closest(a, z, b.at))
+            let .Some(n) = push_out(mut b, near, t.ball + w.r) else { continue }
+            let into = 0.0 - b.vel.dot(n)
+            if into <= 0.0 { continue }
+            if into < SOFT { bounce(mut b, n, into, 0.0); continue }
+            // Only the long rubber facing the middle of the table fires.
+            if sling && i == 3 {
+                bounce(mut b, n, into, std.f32.max(SLING_KICK / into, 0.6))
+                hits.push(Hit { part: .Sling(slings - 1), x: b.at.x, speed: into })
+            } else {
+                bounce(mut b, n, into, w.bounce)
+                hits.push(Hit { part: if target { .Target(targets - 1) } else { .Wall }, x: b.at.x, speed: into })
+            }
+        }
+    }
+    for i in 0..t.bumpers.len() {
+        let u = t.bumpers[i]
+        let .Some(n) = push_out(mut b, math.Vec2.new(u.x, u.y), t.ball + u.r) else { continue }
+        let into = 0.0 - b.vel.dot(n)
+        if into <= 0.0 { continue }
+        bounce(mut b, n, into, std.f32.max(BUMPER_KICK / into, 0.8))
+        hits.push(Hit { part: .Bumper(i), x: b.at.x, speed: into })
+    }
+    for i in 0..2u64 {
+        let f = t.flippers[i]
+        let angle = f.rest + f.swing * m.turn[i]
+        let pivot = math.Vec2.new(f.x, f.y)
+        let tip = pivot.add(math.Vec2.new(std.f32.cos(angle), std.f32.sin(angle)).scale(f.len))
+        let along = closest(pivot, tip, b.at)
+        let near = pivot.lerp(tip, along)
+        let .Some(n) = push_out(mut b, near, t.ball + f.r0 + (f.r1 - f.r0) * along) else { continue }
+        // The bar's own speed where the ball touches it.
+        let arm = near.sub(pivot)
+        let push = math.Vec2.new(0.0 - arm.y * spin[i], arm.x * spin[i])
+        let into = push.sub(b.vel).dot(n)
+        if into <= 0.0 { continue }
+        // A swing aims the ball; a bounce off a still flipper does not.
+        m.aimed = std.f32.abs(spin[i]) > 0.0
+        let was = std.f32.max(b.vel.length(), FLIP_TOP)
+        b.vel = b.vel.add(n.scale(into * (1.0 + if into < SOFT { 0.0 } else { FLIP_BOUNCE })))
+        let now = b.vel.length()
+        if now > was { b.vel = b.vel.scale(was / now) }
+    }
+    if b.at.x > LANE_X {
+        let floor = t.plunger.y - t.plunger.pull * m.pull + t.ball
+        if b.at.y < floor {
+            b.at.y = floor
+            if b.vel.y < 0.0 { b.vel.y = if b.vel.y < -SOFT { b.vel.y * -0.2 } else { 0.0 } }
+        }
+    }
+    for i in 0..2u64 {
+        let inside = if i == 0 { b.at.x < OUTER[0] } else { b.at.x > OUTER[1] && b.at.x < LANE_X }
+        if !m.kick[i] || !inside || b.at.y > KICK_Y || b.vel.y > 0.0 { continue }
+        b.vel = KICK
+        m.kick[i] = false
+        hits.push(Hit { part: .Kick(i), x: b.at.x, speed: KICK.y })
+    }
+    // Whatever the ball just hit was aimed at only if nothing came between.
+    for i in seen..hits.len() { hits[i].aimed = aimed }
+    if hits.len() > seen { m.aimed = false }
+    crossed(from, b, TOP_LANE_Y, TOP_LANES, mut hits) { i => .Lane(i) }
+    if b.vel.y < 0.0 { crossed(from, b, SIDE_LANE_Y, SIDE_LANES, mut hits) { i => .Side(i) } }
+    if b.at.y < DRAIN_Y { hits.push(Hit { part: .Drain, x: b.at.x, speed: 0.0 }) }
+    m.ball = b
+}
+
+/// Reports the rollover the ball passed since `from`, if any.
+@inline
+priv fn crossed(from: math.Vec2, b: Ball, y: f32, xs: [f32], mut hits: Vec<Hit>, part: |u64| -> Part) {
+    if (from.y < y) == (b.at.y < y) { return }
+    for i in 0..xs.len() {
+        if std.f32.abs(b.at.x - xs[i]) < 0.25 { hits.push(Hit { part: part(i), x: b.at.x, speed: b.vel.length() }); return }
+    }
+}
+
+/// Moves the ball out to `reach` from `near` if it is closer, and returns the direction it was pushed.
+priv fn push_out(mut b: Ball, near: math.Vec2, reach: f32) -> Option<math.Vec2> {
+    let gap = b.at.sub(near)
+    let d = gap.length()
+    if d >= reach || d < 0.00001 { return .None }
+    let n = gap.scale(1.0 / d)
+    b.at = near.add(n.scale(reach))
+    .Some(n)
+}
+
+/// Turns the speed `into` the surface back out along `n`, keeping `keep` of it, with a little drag.
+priv fn bounce(mut b: Ball, n: math.Vec2, into: f32, keep: f32) {
+    let along = b.vel.add(n.scale(into))
+    b.vel = along.scale(0.9995).add(n.scale(into * keep))
+}
+
+/// How far along the line from `a` to `z` the point nearest `p` is, 0 to 1.
+priv fn closest(a: math.Vec2, z: math.Vec2, p: math.Vec2) -> f32 {
+    let ab = z.sub(a)
+    let len = ab.length_sq()
+    if len <= 0.0 { 0.0 } else { std.f32.clamp(p.sub(a).dot(ab) / len, 0.0, 1.0) }
+}

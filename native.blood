@@ -1,0 +1,22 @@
+/// The C side of the game (native/): drawing on the graphics chip and playing sound.
+namespace pinball
+
+pub extern service StageSys {
+    fn open(w: u64, h: u64) -> u64 = "nova_stage_open"
+    fn load(stage: u64, slot: u64, bytes: [u8]) -> u64 = "nova_stage_load"
+    fn draw(stage: u64, frame: [f32]) -> u64 = "nova_stage_draw"
+    fn read(stage: u64, mut out: [u8]) -> u64 = "nova_stage_read"
+    fn gpu_us(stage: u64) -> u64 = "nova_stage_gpu_us"
+    fn close(stage: u64) = "nova_stage_close"
+}
+
+pub extern service SoundSys {
+    fn open() -> u64 = "nova_sound_open"
+    fn load(sound: u64, id: u64, samples: [f32]) -> u64 = "nova_sound_load"
+    fn start(sound: u64, roll: u64) -> u64 = "nova_sound_start"
+    fn play(sound: u64, id: u64, gain: f32, pan: f32, rate: f32) = "nova_sound_play"
+    fn roll(sound: u64, gain: f32, rate: f32) = "nova_sound_roll"
+    fn volume(sound: u64, volume: f32) = "nova_sound_volume"
+    fn render(sound: u64, mut out: [f32]) -> u64 = "nova_sound_render"
+    fn close(sound: u64) = "nova_sound_close"
+}

@@ -1,0 +1,181 @@
+/// Scoring: three balls, a bonus multiplier and goals to chase.
+namespace pinball
+
+pub const BALLS: u64 = 3
+/// Bumper hits that complete the ring of lamps.
+pub const RING: u64 = 12
+/// What the first full ring pays. The second pays twice this, and so on up to four times.
+pub const RING_PAY: u64 = 2_500
+/// What lighting all six targets pays.
+pub const NOVA_PAY: u64 = 25_000
+pub const TOP_MULTIPLIER: u64 = 5
+/// A ball lost this soon after its launch comes back.
+pub const SAVE_S: f32 = 12.0
+
+@derive(Copy, Eq, Show)
+pub enum Phase { Attract, Playing, Over }
+
+/// What a hit led to, for the lights, the sounds and the message on screen.
+@derive(Copy, Eq, Show)
+pub enum Event { Bumper(u64), Sling(u64), Target(u64), Lane(u64), Side(u64), Multiplier, Ring, Nova, Saved, BallLost, GameOver, Kick(u64), Ready(u64), Tilt }
+
+pub struct Score {
+    pub phase: Phase = .Attract
+    pub points: u64 = 0
+    pub best: u64 = 0
+    pub ball: u64 = 1
+    pub multiplier: u64 = 1
+    pub lanes: [bool; 3] = [false; 3]
+    pub targets: [bool; 6] = [false; 6]
+    pub ring: u64 = 0
+    /// Rings completed this game; each pays more than the last.
+    pub rings: u64 = 0
+    /// The left and right kickbacks are lit.
+    pub kicks: [bool; 2] = [true; 2]
+    /// Shaken too hard: nothing works or scores until the ball is gone.
+    pub tilted: bool = false
+    /// Seconds of ball save left. It only counts down once the ball is in play.
+    pub save: f32 = 0.0
+}
+
+pub fn Score.start(mut s: Score) { s = Score { phase: .Playing, best: s.best, save: SAVE_S } }
+
+pub fn Score.playing(s: Score) -> bool { s.phase == .Playing }
+
+priv fn Score.add(mut s: Score, points: u64) {
+    s.points += points * s.multiplier
+    if s.points > s.best { s.best = s.points }
+}
+
+/// Lights lane or target `i`, or if it is lit already, the nearest dark one among `from..to`.
+priv fn light(mut lit: [bool], i: u64, from: u64, to: u64) {
+    if !lit[i] { lit[i] = true; return }
+    for far in 1..to - from {
+        for j in from..to { if !lit[j] && (j + far == i || i + far == j) { lit[j] = true; return } }
+    }
+}
+
+/// Ends the ball's scoring. A tilted ball cannot be saved either.
+pub fn Score.tilt(mut s: Score) {
+    s.tilted = true
+    s.save = 0.0
+    s.kicks = [false; 2]
+}
+
+/// Scores a hit and returns what it set off, the biggest news last.
+pub fn Score.take(mut s: Score, part: Part, aimed: bool = false) -> Vec<Event> {
+    let out: Vec<Event> = []
+    if !s.playing() || (s.tilted && part != .Drain) { return out }
+    match part {
+        .Wall => {}
+        .Bumper(i) => {
+            s.add(100)
+            s.ring += 1
+            out.push(.Bumper(i))
+            if s.ring == RING {
+                let pay = s.ring_pay()
+                s.rings += 1
+                s.add(pay)
+                s.ring = 0
+                out.push(.Ring)
+            }
+        }
+        .Sling(i) => {
+            s.add(10)
+            out.push(.Sling(i))
+        }
+        .Target(i) => {
+            let side = i / 3
+            let had = bank(s.targets, side)
+            if !had && (aimed || !s.targets[i]) {
+                s.add(if aimed { 1_000 } else { 250 })
+                // An aimed shot always lights something: a lit target passes it on to its neighbour.
+                light(mut s.targets, i, side * 3, side * 3 + 3)
+            } else { s.add(50) }
+            out.push(.Target(i))
+            if !had && bank(s.targets, side) && !s.kicks[side] {
+                s.kicks[side] = true
+                out.push(.Ready(side))
+            }
+            if all(s.targets) {
+                s.add(NOVA_PAY)
+                s.targets = [false; 6]
+                out.push(.Nova)
+            }
+        }
+        .Lane(i) => {
+            s.add(250)
+            out.push(.Lane(i))
+            s.top_lane(i, mut out)
+        }
+        .Side(i) => {
+            s.add(if i < 2 { 100 } else { 500 })
+            out.push(.Side(i))
+            // An inner lane also lights the next top lane.
+            if i < 2 { s.top_lane(0, mut out) }
+        }
+        .Kick(i) => {
+            s.kicks[i] = false
+            // It might drop straight back in, which would be no save at all.
+            s.save = std.f32.max(s.save, 3.0)
+            out.push(.Kick(i))
+        }
+        .Drain => {
+            if s.save > 0.0 {
+                s.save = 0.0
+                out.push(.Saved)
+            } else if s.ball == BALLS {
+                s.phase = .Over
+                out.push(.GameOver)
+            } else {
+                s.ball += 1
+                s.multiplier = std.num.max(s.multiplier - 1, 1)
+                s.save = SAVE_S
+                s.kicks = [true; 2]
+                s.tilted = false
+                out.push(.BallLost)
+            }
+        }
+    }
+    out
+}
+
+/// Lights a top lane, and raises the multiplier once all three are lit.
+priv fn Score.top_lane(mut s: Score, i: u64, mut out: Vec<Event>) {
+    light(mut s.lanes, i, 0, 3)
+    if !all(s.lanes) { return }
+    s.lanes = [false; 3]
+    s.multiplier = std.num.min(s.multiplier + 1, TOP_MULTIPLIER)
+    out.push(.Multiplier)
+}
+
+/// All three targets on one side are lit.
+priv fn bank(t: [bool; 6], side: u64) -> bool { t[side * 3] && t[side * 3 + 1] && t[side * 3 + 2] }
+
+/// Pressing a flipper moves the lit top lanes along, so a good player can steer them.
+pub fn Score.shift_lanes(mut s: Score, right: bool) {
+    let l = s.lanes
+    s.lanes = if right { [l[2], l[0], l[1]] } else { [l[1], l[2], l[0]] }
+}
+
+/// What the next full ring pays, before the multiplier.
+pub fn Score.ring_pay(s: Score) -> u64 { RING_PAY * std.num.min(s.rings + 1, 4) }
+
+pub fn count(lit: [bool]) -> u64 {
+    let n: u64 = 0
+    for x in lit { if x { n += 1 } }
+    n
+}
+
+priv fn all(lit: [bool]) -> bool {
+    for x in lit { if !x { return false } }
+    true
+}
+
+/// 1234567 as "1,234,567".
+pub fn grouped(n: u64) -> str {
+    if n < 1000 { return "$n" }
+    let rest = n % 1000
+    let pad = if rest < 10 { "00" } else if rest < 100 { "0" } else { "" }
+    "${grouped(n / 1000)},$pad$rest"
+}

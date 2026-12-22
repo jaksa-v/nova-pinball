@@ -1,0 +1,283 @@
+/// The game: ball, score, lights, sounds and controls.
+namespace pinball
+
+pub const WINDOW_W: f32 = 900.0
+pub const WINDOW_H: f32 = 830.0
+priv const PANEL_W: f32 = 240.0
+priv const PAD: f32 = 20.0
+priv const NUDGE_REST_S: f32 = 0.5
+/// Each nudge adds 1 to the shaking and this much wears off a second. Past the limit the table tilts.
+priv const CALM: f32 = 0.35
+priv const TILT: f32 = 2.2
+
+@derive(Copy, Eq, Show)
+pub enum Msg {
+    Tick
+    Start
+    Flip { right: bool, down: bool }
+    Plunge(bool)
+    Nudge(Push)
+    Pick(u64)
+    Mute
+    /// Pauses, or carries on.
+    Pause
+    /// The window came to the front or went behind another.
+    Front(bool)
+    /// The table lost the keyboard, so nothing is held any more.
+    LetGo
+}
+
+/// Which way a nudge shoves the ball.
+@derive(Copy, Eq, Show)
+pub enum Push { Left, Up, Right }
+
+/// A sound to play now.
+@derive(Copy, Show)
+pub struct Play { pub sound: Sound, pub gain: f32 = 1.0, pub pan: f32 = 0.0, pub rate: f32 = 1.0 }
+
+/// What is remembered between games.
+@derive(Copy, Eq, std.Json)
+pub struct Saved { pub best: u64 = 0, pub theme: u64 = 0, pub muted: bool = false }
+
+pub struct Note { pub text: str, pub left: f32 }
+
+pub struct Game {
+    pub table: Table
+    pub motion: Motion
+    pub score: Score = Score {}
+    pub desk: Desk
+    pub rng: std.rand.Rng
+    pub muted: bool = false
+    pub note: Option<Note> = .None
+    /// Sounds since the last frame.
+    pub plays: Vec<Play> = []
+    /// Time not yet simulated.
+    pub owed: f32 = 0.0
+    pub nudged: f32 = 0.0
+    pub shaken: f32 = 0.0
+    pub paused: bool = false
+    /// Seconds the ball has lain still in the main field.
+    pub stuck: f32 = 0.0
+    pub knocked: f32 = 0.0
+    /// The table needs the keyboard back, for example after a click on a button.
+    pub wants_focus: bool = true
+}
+
+pub fn Game.new(move table: Table, saved: Saved, seed: u64) -> Game {
+    let motion = table.rack()
+    let score = Score { best: saved.best }
+    Game { table: move table, motion, score: move score, desk: Desk.new(saved.theme), rng: std.rand.seeded(seed), muted: saved.muted }
+}
+
+pub fn Game.saved(g: Game) -> Saved { Saved { best: g.score.best, theme: g.desk.picked, muted: g.muted } }
+
+pub fn Game.start(mut g: Game) {
+    g.score.start()
+    g.motion = g.table.rack()
+    g.shaken = 0.0
+    g.paused = false
+    g.plays.push(Play { sound: .Start })
+    g.say("Good luck")
+}
+
+priv fn Game.say(mut g: Game, text: str) { g.note = .Some(Note { text: text.clone(), left: 2.4 }) }
+
+/// Runs the table for `dt` seconds.
+pub fn Game.advance(mut g: Game, dt: f32) {
+    if g.paused { return }
+    let t = std.f32.clamp(dt, 0.0, 0.05)
+    g.owed += t
+    let step = 1.0 / STEPS.to_f32()
+    let hits: Vec<Hit> = []
+    while g.owed >= step {
+        g.owed -= step
+        g.motion.kick = if g.score.playing() { g.score.kicks } else { [false; 2] }
+        g.table.step(mut g.motion, mut hits)
+        for h in hits { g.land(h) }
+        hits.clear()
+    }
+    g.nudged = std.f32.max(g.nudged - t, 0.0)
+    g.shaken = std.f32.max(g.shaken - t * CALM, 0.0)
+    g.knocked = std.f32.max(g.knocked - t, 0.0)
+    if !g.motion.ball.in_lane() { g.score.save = std.f32.max(g.score.save - t, 0.0) }
+    if g.note is .Some(n) {
+        g.note = if n.left > t { .Some(Note { text: n.text.clone(), left: n.left - t }) } else { .None }
+    }
+    g.free_stuck_ball(t)
+    g.desk.advance(g.score, g.table, t)
+}
+
+/// Shoves a ball that has come to rest somewhere no flipper can reach.
+priv fn Game.free_stuck_ball(mut g: Game, t: f32) {
+    let held = g.motion.held[0] || g.motion.held[1]
+    if g.motion.ball.in_lane() || held || g.motion.ball.vel.length() > 0.15 { g.stuck = 0.0; return }
+    g.stuck += t
+    if g.stuck > 1.5 {
+        g.motion.ball.vel = math.Vec2.new(g.rng.range_f32(-3.0, 3.0), 3.0)
+        g.stuck = 0.0
+    }
+}
+
+priv fn Game.land(mut g: Game, h: Hit) {
+    let pan = std.f32.clamp(h.x / 3.2, -0.8, 0.8)
+    if h.part == .Wall {
+        // Quick rattles count as one knock.
+        if h.speed > 1.2 && g.knocked <= 0.0 {
+            g.plays.push(Play { sound: .Knock, gain: std.f32.min(h.speed / 14.0, 1.0), pan, rate: g.rng.range_f32(0.9, 1.1) })
+            g.knocked = 0.05
+        }
+        return
+    }
+    let before = g.score.points
+    for e in g.score.take(h.part, h.aimed) {
+        g.desk.react(e)
+        g.plays.push(Play { sound: e.sound(), pan })
+        let won = grouped(g.score.points - before)
+        match e {
+            .Bumper(_) | .Sling(_) | .Lane(_) | .Side(_) | .Tilt => {}
+            .Target(_) => g.say(if h.aimed { "Direct hit +$won" } else { "Target +$won" })
+            .Kick(_) => g.say("Kickback!")
+            .Ready(i) => g.say(if i == 0 { "Left kickback ready" } else { "Right kickback ready" })
+            .Multiplier => g.say("Bonus ×${g.score.multiplier}")
+            .Ring => g.say("Ring complete +$won")
+            .Nova => g.say("Nova! +$won")
+            .Saved => g.say("Ball saved")
+            .BallLost => g.say("Ball ${g.score.ball}")
+            .GameOver => g.say("Game over")
+        }
+    }
+    if h.part == .Drain {
+        g.shaken = 0.0
+        g.motion = Motion { held: g.motion.held, turn: g.motion.turn, ..g.table.rack() }
+    }
+}
+
+pub fn Event.sound(e: Event) -> Sound {
+    match e {
+        .Bumper(i) => if i == 0 { .Bumper0 } else if i == 1 { .Bumper1 } else { .Bumper2 }
+        .Sling(_) => .Sling
+        .Target(_) => .Target
+        .Lane(_) => .Lane
+        .Side(_) => .Side
+        .Multiplier => .Multiplier
+        .Ring => .Ring
+        .Nova => .Nova
+        .Saved => .Saved
+        .BallLost => .Drain
+        .GameOver => .Over
+        .Kick(_) => .Kick
+        .Ready(_) => .Ready
+        .Tilt => .Tilt
+    }
+}
+
+/// How loud the ball's rolling is, and how fast.
+pub fn Game.rolling(g: Game) -> (f32, f32) {
+    let v = if g.paused { 0.0 } else { g.motion.ball.vel.length() }
+    (std.f32.min(v / 16.0, 1.0) * 0.32, 0.7 + std.f32.min(v / 16.0, 1.0) * 0.8)
+}
+
+pub fn update(mut g: Game, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
+    match msg {
+        .Tick => {}
+        .Start => g.start()
+        .Flip { right, down } => g.flip(right, down)
+        .Plunge(down) => g.plunge(down)
+        .Nudge(p) => g.nudge(p)
+        .Pick(i) => g.desk.pick(i)
+        .Mute => g.muted = !g.muted
+        .Pause => g.pause(!g.paused)
+        .Front(front) => if !front { g.pause(true) }
+        .LetGo => g.let_go()
+    }
+    if g.wants_focus || msg == .Start || msg == .Mute || msg == .Pause || msg is .Pick(_) {
+        cmds.focus(table_id())
+        g.wants_focus = false
+    }
+}
+
+priv fn Game.let_go(mut g: Game) {
+    g.motion.held = [false; 2]
+    g.motion.pulling = false
+}
+
+/// Stops or restarts the clock. Only a game in progress can be paused.
+pub fn Game.pause(mut g: Game, on: bool) {
+    g.paused = on && g.score.playing()
+    g.let_go()
+}
+
+pub fn Game.flip(mut g: Game, right: bool, down: bool) {
+    let i: u64 = if right { 1 } else { 0 }
+    // The flippers are dead once the game is over, as on a real table.
+    let up = down && g.score.playing() && !g.score.tilted && !g.paused
+    if g.motion.held[i] == up { return }
+    g.motion.held[i] = up
+    if up { g.score.shift_lanes(right) }
+    g.plays.push(Play { sound: if up { .FlipUp } else { .FlipDown }, pan: if right { 0.3 } else { -0.3 }, rate: g.rng.range_f32(0.97, 1.03) })
+}
+
+pub fn Game.plunge(mut g: Game, down: bool) {
+    if !g.score.playing() {
+        if down { g.start() }
+        return
+    }
+    if g.paused {
+        if down { g.pause(false) }
+        return
+    }
+    if down {
+        if !g.motion.pulling { g.plays.push(Play { sound: .Pull, pan: 0.6 }) }
+        g.motion.pulling = true
+    } else if g.motion.pulling && g.table.release(mut g.motion) {
+        g.plays.push(Play { sound: .Launch, gain: 0.7 + 0.3 * g.motion.pull, pan: 0.4 })
+    }
+}
+
+/// Shoves the ball. Three quick shoves tilt the table.
+pub fn Game.nudge(mut g: Game, push: Push) {
+    if g.nudged > 0.0 || g.motion.ball.in_lane() || !g.score.playing() || g.score.tilted || g.paused { return }
+    let shove = match push {
+        .Left => math.Vec2.new(-1.7, 0.8)
+        .Up => math.Vec2.new(0.0, 1.8)
+        .Right => math.Vec2.new(1.7, 0.8)
+    }
+    g.motion.ball.vel = g.motion.ball.vel.add(shove)
+    g.nudged = NUDGE_REST_S
+    g.shaken += 1.0
+    if g.shaken > TILT {
+        g.score.tilt()
+        g.let_go()
+        g.desk.react(.Tilt)
+        g.plays.push(Play { sound: .Tilt })
+        g.say("Tilt")
+        return
+    }
+    g.plays.push(Play { sound: .Knock, gain: 1.0, rate: 0.5 })
+    if g.shaken > TILT - 1.0 { g.say("Careful, or it will tilt") }
+}
+
+/// The message for a key on the table, going down or up.
+pub fn key_msg(key: ui.KeyIn, down: bool) -> Option<Msg> {
+    match key {
+        .Left => .Some(.Flip { right: false, down })
+        .Right => .Some(.Flip { right: true, down })
+        .Space | .Down => .Some(.Plunge(down))
+        .Up => if down { .Some(.Nudge(.Up)) } else { .None }
+        .Escape => if down { .Some(.Pause) } else { .None }
+        .Char { ch: typed } => {
+            // Caps Lock and Shift change the character, not the key.
+            let ch = if typed >= 'A' && typed <= 'Z' { typed + 32 } else { typed }
+            if ch == 'a' || ch == 'z' { return .Some(.Flip { right: false, down }) }
+            if ch == 'd' || ch == '/' { return .Some(.Flip { right: true, down }) }
+            if !down { return .None }
+            if ch == 'q' { return .Some(.Nudge(.Left)) }
+            if ch == 'e' { return .Some(.Nudge(.Right)) }
+            if ch == 'p' { return .Some(.Pause) }
+            if ch == 'm' { return .Some(.Mute) }
+            if ch >= '1' && ch <= '8' { return .Some(.Pick((ch - '1').to_u64())) }
+            .None
+        }
+        _ => .None
+    }
+}

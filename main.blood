@@ -1,0 +1,124 @@
+namespace pinball
+
+/// Time between frames during a game, and between games.
+const TICK_MS: i64 = 8
+const IDLE_TICK_MS: i64 = 33
+const SLOT: ui.ExternalSlot = ui.ExternalSlot { raw: 1 }
+
+pub fn main() -> u8 {
+    provide { std.sys.Host, ui.WindowHost, ui.MacUnsafeHost, StageSys, SoundSys } {
+        try { play("assets")? } catch {
+            std.sys.IoError { .. } => sorry("Could not read the assets folder. Run this from the pinball folder.")
+            std.Malformed {} => sorry("A file in assets is not valid text.")
+            std.json.Bad { .. } => sorry("A .json file in assets is damaged.")
+            BadPicture { file } => sorry("$file does not match this version of the game. Render and pack the table again.")
+            NoGraphics {} => sorry("Could not start the graphics chip.")
+        }
+    }
+}
+
+priv fn sorry(why: str) -> u8 needs { std.sys.Stdio } {
+    std.sys.Stdio.eprintln(why)
+    1
+}
+
+pub fn load_table(dir: str) -> Table needs { std.sys.Fs } fails { std.sys.IoError, std.Malformed, std.json.Bad } {
+    std.json.decode<Table>(std.sys.Fs.read_text("$dir/layout.json")?)?
+}
+
+/// Opens the window and runs until it closes. Returns 2 if it could not be opened.
+pub fn play(dir: str) -> u8 needs { ui.WindowHost, ui.MacUnsafeHost, StageSys, SoundSys, std.sys.Fs, std.sys.Env, std.sys.Stdio } fails { std.sys.IoError, std.Malformed, std.json.Bad, BadPicture, NoGraphics } {
+    let table = load_table(dir)?
+    let picture = Picture.load(dir)?
+    defer StageSys.close(picture.stage)
+    let sound = open_sound()
+    defer SoundSys.close(sound)
+    let game = Game.new(move table, recall(), ui.WindowHost.now_ns())
+    let r = ui.app.Runner.open<ui.app.Main, Msg>()
+    defer r.close()
+    let last = ui.WindowHost.now_ns()
+    let kept = game.saved()
+    while turn_window(mut r, mut game) {
+        if r.has_open_error(ui.app.MAIN) { return 2 }
+        let now = ui.WindowHost.now_ns()
+        // Input wakes the loop too, but frames keep their own pace.
+        if now - last < 7_000_000 { continue }
+        game.advance((now - last).to_f32() / 1000000000.0)
+        last = now
+        show(mut r, game, picture)
+        hear(mut game, sound)
+        if !game.score.playing() && game.saved() != kept {
+            kept = game.saved()
+            remember(kept)
+        }
+    }
+    remember(game.saved())
+    0
+}
+
+/// Handles one round of input and timers and presents the frame. Returns false on quit.
+pub fn turn_window(mut r: ui.app.Runner<ui.app.Main, Msg>, mut game: Game) -> bool needs { ui.WindowHost } {
+    let size = ui.app.Size.new(WINDOW_W, WINDOW_H)
+    let spec = ui.app.WindowSpec { kind: .Standard { initial_size: size, min: .Some(ui.app.Size.new(700.0, 680.0)) } }
+    r.next(
+        mut game
+        { g, mut sh =>
+            sh.window_with(ui.app.MAIN, "Nova Pinball", spec)
+            sh.on_change({ info => .Front(info.focused) })
+            sh.every("tick", std.time.millis(if g.score.playing() && !g.paused { TICK_MS } else { IDLE_TICK_MS }), .Tick)
+        }
+        { _, g, mut v => draw(g, mut v, ui.ImageId.external(SLOT)) }
+        { mut g, move msg, mut cmds => update(mut g, move msg, mut cmds) }
+    )
+}
+
+/// Draws the frame on the graphics chip and hands it to the window.
+pub fn show(mut r: ui.app.Runner<ui.app.Main, Msg>, game: Game, p: Picture) needs { ui.WindowHost, ui.MacUnsafeHost, StageSys } {
+    let frame = p.describe(game.table, game.motion, game.desk.glow(game.table))
+    let texture = StageSys.draw(p.stage, frame)
+    if texture == 0 { return }
+    let _ = r.with_window(ui.app.MAIN) { mut win =>
+        let _ = win.bind_external(SLOT, .MetalTexture, texture, true)
+    }
+    r.invalidate(ui.app.MAIN)
+}
+
+/// Loads every sound and starts the mixer. Without a sound device the game is just silent.
+pub fn open_sound() -> u64 needs { SoundSys } {
+    let sound = SoundSys.open()
+    for s in SOUNDS { let _ = SoundSys.load(sound, s.id(), s.samples()) }
+    let _ = SoundSys.start(sound, Sound.Roll.id())
+    sound
+}
+
+priv fn hear(mut game: Game, sound: u64) needs { SoundSys } {
+    for p in game.plays { SoundSys.play(sound, p.sound.id(), p.gain, p.pan, p.rate) }
+    game.plays.clear()
+    let (gain, rate) = game.rolling()
+    SoundSys.roll(sound, gain, rate)
+    SoundSys.volume(sound, if game.muted { 0.0 } else { 0.8 })
+}
+
+priv fn save_dir() -> Option<str> needs { std.sys.Env } {
+    let .Some(home) = std.sys.Env.var_non_empty("HOME") else { return .None }
+    .Some("$home/Library/Application Support/Nova Pinball")
+}
+
+/// The best score and the settings from last time, or a fresh start.
+priv fn recall() -> Saved needs { std.sys.Fs, std.sys.Env } {
+    let .Some(dir) = save_dir() else { return Saved {} }
+    try { std.json.decode<Saved>(std.sys.Fs.read_text("$dir/saved.json")?)? } catch {
+        std.sys.IoError { .. } => Saved {}
+        std.Malformed {} => Saved {}
+        std.json.Bad { .. } => Saved {}
+    }
+}
+
+/// Failing to save is not worth stopping for.
+priv fn remember(s: Saved) needs { std.sys.Fs, std.sys.Env, std.sys.Stdio } {
+    let .Some(dir) = save_dir() else { return }
+    try {
+        if !std.sys.Fs.exists(dir)? { std.sys.Fs.create_dir(dir)? }
+        std.sys.Fs.write_atomic("$dir/saved.json", std.bytes.of_str(std.json.encode(s)))?
+    } catch { std.sys.IoError { .. } => std.sys.Stdio.eprintln("Could not save the best score and settings in $dir") }
+}

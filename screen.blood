@@ -1,0 +1,151 @@
+/// The window: the table, and a panel with the score and the themes.
+namespace pinball
+
+/// The table, which takes the keyboard.
+pub fn table_id() -> ui.Id { ui.key("root").child("table") }
+
+pub fn draw(g: Game, mut v: ui.View<Msg>, image: ui.ImageId) {
+    let t = ui.Theme.dark()
+    let vp = v.vp()
+    let aspect: f32 = 1280.0 / 1680.0
+    let h = std.f32.max(std.f32.min(vp.h - PAD * 2.0, (vp.w - PANEL_W - PAD * 3.0) / aspect), 200.0)
+    let size = ui.Size { w: std.f32.round(h * aspect), h: std.f32.round(h) }
+    let root = v.style(ui.Style { bg: .Some(ui.Color.srgb(8, 8, 11, 1.0)), pad: ui.Insets.all(PAD) })
+    let frame = v.style(ui.Style { radius: 14.0, clip_children: true })
+    v.row("root", ui.Box { h: .Fill, gap: PAD, align: .Center, justify: .Center, style: root }) { mut v =>
+        v.stack("table", ui.Box { w: .Fixed(size.w), h: .Fixed(size.h), style: frame }) { mut v =>
+            v.image("picture", size, image)
+        }
+        v.on_input { move e => match e.kind {
+            .Key { key, repeat } => if key_msg(key, true) is .Some(m) { if repeat { .Take } else { .Send(m) } } else { .Pass }
+            .KeyUp { key } => if key_msg(key, false) is .Some(m) { .Send(m) } else { .Pass }
+            .Down { .. } => .Take
+            .Blur | .Cancel => .Send(.LetGo)
+            _ => .Pass
+        } }
+        v.col("panel", ui.Box { w: .Fixed(PANEL_W), h: .Fixed(size.h), gap: 20.0 }) { mut v =>
+            score_board(g, mut v, t)
+            // One button in one place, so nothing below it ever moves.
+            let (label, does): (str, Msg) = match g.score.phase {
+                .Attract => ("Start game", .Start)
+                .Playing => (if g.paused { "Resume" } else { "Pause" }, .Pause)
+                .Over => ("Play again", .Start)
+            }
+            ui.kit.button(mut v, "game", label, ui.kit.ButtonStyle { size: .Lg, fill: true }, .Dark, does)
+            goals(g.score, mut v, t)
+            theme_grid(g, mut v, t)
+            v.space()
+            // A short window has no room for these.
+            if vp.h >= 790.0 { controls(mut v, t) }
+            ui.kit.button(mut v, "sound", if g.muted { "Turn sound on" } else { "Turn sound off" }, ui.kit.ButtonStyle { fill: true }, .Dark, .Mute)
+        }
+    }
+}
+
+priv fn score_board(g: Game, mut v: ui.View<Msg>, t: ui.Theme) {
+    let s = g.score
+    let label = v.style(ui.Style { color: .Some(t.muted), font: ui.Font.sized(12.0, ui.FACE_MEDIUM) })
+    let value = v.style(ui.Style { font: ui.Font.sized(17.0, ui.FACE_SEMIBOLD) })
+    v.col("board", ui.Box { gap: 14.0 }) { mut v =>
+        v.col("points", ui.Box { gap: 2.0 }) { mut v =>
+            v.text("label", "Score", label)
+            v.text("value", grouped(s.points), v.style(ui.Style { font: ui.Font.sized(40.0, ui.FACE_SEMIBOLD) }))
+        }
+        v.row("facts", ui.Box { gap: 24.0 }) { mut v =>
+            let ball = if s.phase == .Attract { "–" } else { "${s.ball} of $BALLS" }
+            for (name, text) in [("Ball", move ball), ("Bonus", "×${s.multiplier}"), ("Best", grouped(s.best))] {
+                v.col(name, ui.Box { gap: 2.0 }) { mut v =>
+                    v.text("label", name, label)
+                    v.text("value", text, value)
+                }
+            }
+        }
+        // Keeps its height when empty, so nothing below it jumps.
+        let news = v.style(ui.Style { color: .Some(accent(g)), font: ui.Font.sized(15.0, ui.FACE_SEMIBOLD) })
+        v.row("news", ui.Box { h: .Fixed(20.0), align: .Center }) { mut v => v.text("text", g.message(), news) }
+    }
+}
+
+/// What to aim for, what it pays right now, and how far along it is.
+priv fn goals(s: Score, mut v: ui.View<Msg>, t: ui.Theme) {
+    let small = v.style(ui.Style { color: .Some(t.muted), font: ui.Font.sized(12.0, ui.FACE_MEDIUM) })
+    let does = v.style(ui.Style { color: .Some(t.text), font: ui.Font.sized(12.0, ui.FACE_REGULAR) })
+    let kicks = if s.kicks[0] && s.kicks[1] { "both ready" } else if s.kicks[0] { "left ready" } else if s.kicks[1] { "right ready" } else { "used" }
+    let next = std.num.min(s.multiplier + 1, TOP_MULTIPLIER)
+    v.col("goals", ui.Box { gap: 6.0 }) { mut v =>
+        v.text("label", "Goals", small)
+        for (key, what, done) in [
+            ("ring", "Hit bumpers: ${grouped(s.ring_pay() * s.multiplier)}", "${s.ring} of $RING")
+            ("targets", "Side targets: ${grouped(NOVA_PAY * s.multiplier)}", "${count(s.targets)} of 6")
+            ("lanes", "Top lanes: bonus ×$next", "${count(s.lanes)} of 3")
+            ("kicks", if s.kicks[0] && s.kicks[1] { "Kickbacks" } else { "Kickback: 3 targets a side" }, kicks.clone())
+        ] {
+            v.row(key, ui.Box { w: .Fill }) { mut v =>
+                v.text("what", what, does)
+                v.space()
+                v.text("done", done, small)
+            }
+        }
+    }
+}
+
+/// The latest news, or what to do next.
+pub fn Game.message(g: Game) -> str {
+    if g.paused { return "Paused" }
+    if g.note is .Some(n) { return n.text.clone() }
+    if g.score.tilted { return "Tilt" }
+    if g.score.phase == .Over { return if g.score.points > 0 && g.score.points == g.score.best { "New best score" } else { "Game over" } }
+    if !g.score.playing() { return "Press Space to start" }
+    if g.motion.ball.in_lane() && g.motion.ball.at.y < -3.0 { return "Hold Space, then let go" }
+    ""
+}
+
+/// The neon's colour, lightened enough to read on black.
+priv fn accent(g: Game) -> ui.Color {
+    let c = g.desk.themes[g.desk.picked].left.light(0.8)
+    ui.Color { r: 0.2 + c[0], g: 0.2 + c[1], b: 0.2 + c[2], a: 1.0 }
+}
+
+priv fn theme_grid(g: Game, mut v: ui.View<Msg>, t: ui.Theme) {
+    v.col("themes", ui.Box { gap: 8.0 }) { mut v =>
+        v.text("label", "Theme", v.style(ui.Style { color: .Some(t.muted), font: ui.Font.sized(12.0, ui.FACE_MEDIUM) }))
+        for row in 0..g.desk.themes.len() / 2 {
+            v.row_ix(row, ui.Box { gap: 8.0 }) { mut v =>
+                for i in row * 2..row * 2 + 2 { theme_chip(mut v, g.desk.themes[i], i, g.desk.picked == i, t) }
+            }
+        }
+    }
+}
+
+priv fn theme_chip(mut v: ui.View<Msg>, theme: Theme, i: u64, picked: bool, t: ui.Theme) {
+    let st = v.style(ui.Style {
+        radius: 8.0, pad: ui.Insets { top: 9.0, bottom: 9.0, left: 37.0, right: 6.0 }, border_w: 1.0
+        border: .Some(if picked { t.text } else { t.border })
+        bg: .Some(t.surface), hover_bg: .Some(ui.Color.over_srgb(t.surface, t.text, 0.08))
+        font: ui.Font.aligned(12.5, ui.FACE_MEDIUM, .Left)
+    })
+    let second = if theme.left.hue == theme.right.hue { theme.lamp_a } else { theme.right }
+    v.stack(theme.name, ui.Box { w: .Fill }) { mut v =>
+        v.button_box("pick", theme.name, .Fill, .Hug, st, .Pick(i))
+        let inset = v.style(ui.Style { pad: ui.Insets.xy(11.0, 0.0) })
+        v.row("dots", ui.Box { h: .Fixed(35.0), gap: 3.0, align: .Center, style: inset }) { mut v =>
+            for (key, tint) in [("a", theme.left), ("b", second)] {
+                let c = tint.light(1.0)
+                v.rect(key, ui.Box { w: .Fixed(8.0), h: .Fixed(8.0), style: v.style(ui.Style { radius: 4.0, bg: .Some(ui.Color { r: c[0], g: c[1], b: c[2], a: 1.0 }) }) })
+            }
+        }
+    }
+}
+
+priv fn controls(mut v: ui.View<Msg>, t: ui.Theme) {
+    let key = v.style(ui.Style { color: .Some(t.text), font: ui.Font.sized(12.0, ui.FACE_MEDIUM) })
+    let does = v.style(ui.Style { color: .Some(t.muted), font: ui.Font.sized(12.0, ui.FACE_REGULAR) })
+    v.col("controls", ui.Box { gap: 7.0 }) { mut v =>
+        for (k, what) in [("← →", "Flippers"), ("Space", "Hold and release to launch"), ("↑ Q E", "Nudge up, left, right"), ("P", "Pause")] {
+            v.row(k, ui.Box { gap: 10.0 }) { mut v =>
+                v.col("key", ui.Box { w: .Fixed(44.0) }) { mut v => v.text("k", k, key) }
+                v.text("does", what, does)
+            }
+        }
+    }
+}

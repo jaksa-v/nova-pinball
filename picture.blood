@@ -1,0 +1,110 @@
+/// Loads the renders onto the graphics chip and describes each frame to the shader there.
+namespace pinball
+
+@derive(std.Json)
+pub struct View {
+    pub w: u64
+    pub h: u64
+    pub eye: Vec<f32>
+    pub right: Vec<f32>
+    pub up: Vec<f32>
+    pub back: Vec<f32>
+    pub focal: f32
+    pub cx: f32
+    pub cy: f32
+    pub groups: Vec<str>
+    pub probes: Vec<Vec<f32>>
+}
+
+/// A patch of the picture with something that moves in it, rendered at `frames` positions.
+@derive(std.Json)
+pub struct Moving { pub name: str, pub frames: u64, pub x: u64, pub y: u64, pub w: u64, pub h: u64 }
+
+pub struct Picture {
+    pub view: View
+    pub flippers: Moving
+    pub plunger: Moving
+    pub stage: u64
+}
+
+/// `file` is missing part of its data, or does not fit the shader.
+pub struct BadPicture { pub file: str }
+pub struct NoGraphics {}
+
+pub fn Picture.load(dir: str) -> Picture needs { std.sys.Fs, StageSys } fails { std.sys.IoError, std.Malformed, std.json.Bad, BadPicture, NoGraphics } {
+    let view = std.json.decode<View>(std.sys.Fs.read_text("$dir/view.json")?)?
+    if view.w != 1280 || view.h != 1680 || view.groups.len() != GROUPS || view.probes.len() != 5 { fail BadPicture { file: "$dir/view.json" } }
+    let parts = std.json.decode<Vec<Moving>>(std.sys.Fs.read_text("$dir/parts.json")?)?
+    let flippers = parts[0].clone()
+    let plunger = parts[1].clone()
+    let stage = StageSys.open(view.w, view.h)
+    if stage == 0 { fail NoGraphics {} }
+    errdefer StageSys.close(stage)
+    // A pixel is three half floats.
+    let size = view.w * view.h * 6
+    let layers: Vec<u8> = Vec.with_capacity(size * GROUPS)
+    for g in view.groups { layers.push_bytes(read_sized("$dir/$g.layer", size)?) }
+    send(stage, 0, layers)?
+    send(stage, 1, read_sized("$dir/position.layer", size)?)?
+    send(stage, 2, read_sized("$dir/probes.layer", 256 * 128 * 6 * 5 * GROUPS)?)?
+    let slot: u64 = 3
+    for m in [flippers.clone(), plunger.clone()] {
+        let patch = m.w * m.h * 6 * m.frames
+        send(stage, slot, read_sized("$dir/${m.name}.layer", patch * GROUPS)?)?
+        send(stage, slot + 1, read_sized("$dir/${m.name}_position.layer", patch)?)?
+        slot += 2
+    }
+    Picture { view: move view, flippers: move flippers, plunger: move plunger, stage }
+}
+
+priv fn send(stage: u64, slot: u64, bytes: [u8]) needs { StageSys } fails { NoGraphics } {
+    if StageSys.load(stage, slot, bytes) == 0 { fail NoGraphics {} }
+}
+
+priv fn read_sized(path: str, size: u64) -> Vec<u8> needs { std.sys.Fs } fails { std.sys.IoError, BadPicture } {
+    let b = std.sys.Fs.read(path)?
+    if b.len() != size { fail BadPicture { file: path.clone() } }
+    b
+}
+
+/// The pixel that shows world point `q`.
+pub fn View.project(v: View, q: math.Vec3) -> (f32, f32) {
+    let d = q.sub(vec3(v.eye))
+    let z = 0.0 - d.dot(vec3(v.back))
+    (v.cx + d.dot(vec3(v.right)) / z * v.focal, v.cy - d.dot(vec3(v.up)) / z * v.focal)
+}
+
+priv fn vec3(v: Vec<f32>) -> math.Vec3 { math.Vec3.new(v[0], v[1], v[2]) }
+
+/// Where each light shines from, for the ball's shadows, and its lamp group.
+priv const CASTERS: [[f32; 4]; 7] = [
+    [-7.0, -2.0, 8.0, 0.0], [7.5, 2.0, 7.0, 0.0],
+    [-1.1, 1.95, 0.28, 2.0], [0.6, 1.95, 0.28, 3.0], [-0.25, 0.75, 0.28, 4.0],
+    [-1.35, -2.4, 0.22, 5.0], [0.85, -2.4, 0.22, 5.0],
+]
+
+/// The shader's Frame struct: groups of four floats, in the order native/table.metal lists them.
+pub fn Picture.describe(p: Picture, t: Table, m: Motion, g: Glow) -> Vec<f32> {
+    let v = p.view
+    let f: Vec<f32> = Vec.with_capacity(360)
+    four(mut f, [v.eye[0], v.eye[1], v.eye[2], v.focal])
+    four(mut f, [v.right[0], v.right[1], v.right[2], v.cx])
+    four(mut f, [v.up[0], v.up[1], v.up[2], v.cy])
+    four(mut f, [v.back[0], v.back[1], v.back[2], 0.0])
+    four(mut f, [m.ball.at.x, m.ball.at.y, t.ball, t.ball])
+    let flips = (p.flippers.frames - 1).to_f32()
+    let (split, _) = v.project(math.Vec3.new(-0.25, -3.6, 0.0))
+    four(mut f, [m.turn[0] * flips, m.turn[1] * flips, m.pull * (p.plunger.frames - 1).to_f32(), split])
+    for b in [p.flippers.clone(), p.plunger.clone()] { four(mut f, [b.x.to_f32(), b.y.to_f32(), b.w.to_f32(), b.h.to_f32()]) }
+    four(mut f, [p.flippers.frames.to_f32(), p.plunger.frames.to_f32(), 0.0, 0.0])
+    for c in g.gains { four(mut f, [c[0], c[1], c[2], 0.0]) }
+    four(mut f, [g.neon_right[0], g.neon_right[1], g.neon_right[2], 0.0])
+    for i in 0..LAMPS { four(mut f, [g.lamps[i][0], g.lamps[i][1], g.lamps[i][2], t.lamps[i].group.to_f32()]) }
+    for l in t.lamps { four(mut f, [l.x, l.y, 0.0, 0.0]) }
+    for c in CASTERS { four(mut f, c) }
+    for q in v.probes { four(mut f, [q[0], q[1], 0.0, 0.0]) }
+    f
+}
+
+@inline
+priv fn four(mut f: Vec<f32>, x: [f32; 4]) { for v in x { f.push(v) } }

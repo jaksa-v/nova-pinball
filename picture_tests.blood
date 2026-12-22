@@ -1,0 +1,79 @@
+namespace pinball
+
+/// One drawn frame's RGBA pixels.
+priv fn drawn(p: Picture, g: Game) -> Vec<u8> needs { StageSys } {
+    let px: Vec<u8> = Vec.filled(p.view.w * p.view.h * 4, 0)
+    assert StageSys.draw(p.stage, p.describe(g.table, g.motion, g.desk.glow(g.table))) != 0
+    assert StageSys.read(p.stage, mut px.view_of_mut()) == 1
+    px
+}
+
+/// How many pixels differ inside and outside the box.
+priv fn changed(p: Picture, a: Vec<u8>, b: Vec<u8>, x0: u64, y0: u64, x1: u64, y1: u64) -> (u64, u64) {
+    let inside: u64 = 0
+    let outside: u64 = 0
+    let w = p.view.w
+    for i in 0..a.len() / 4 {
+        if a[i * 4] == b[i * 4] && a[i * 4 + 1] == b[i * 4 + 1] && a[i * 4 + 2] == b[i * 4 + 2] { continue }
+        let x = i % w
+        let y = i / w
+        if x >= x0 && x < x1 && y >= y0 && y < y1 { inside += 1 } else { outside += 1 }
+    }
+    (inside, outside)
+}
+
+test "the ball is drawn where the camera says, the apron hides it, and nothing else changes" {
+    provide { std.sys.Host, StageSys } {
+        let p = Picture.load("assets")?
+        defer StageSys.close(p.stage)
+        let g = Game.new(load_table("assets")?, Saved { theme: 3 }, 1)
+        // Out of sight, below the floor of the picture.
+        g.motion.ball.at = math.Vec2.new(0.0, -40.0)
+        let bare = drawn(p, g)
+        g.motion.ball.at = math.Vec2.new(-1.6, 1.0)
+        let (x, y) = p.view.project(math.Vec3.new(-1.6, 1.0, g.table.ball))
+        let cx = x.to_u64()
+        let cy = y.to_u64()
+        let (inside, outside) = changed(p, bare, drawn(p, g), cx - 220, cy - 180, cx + 220, cy + 180)
+        assert inside > 2_000 && outside == 0
+        g.motion.ball.at = math.Vec2.new(-0.25, -4.55)
+        let (hx, hy) = p.view.project(math.Vec3.new(-0.25, -4.55, g.table.ball))
+        let hidden = drawn(p, g)
+        let at = (hy.to_u64() * p.view.w + hx.to_u64()) * 4
+        assert hidden[at] == bare[at] && hidden[at + 1] == bare[at + 1]
+    }
+}
+
+test "each flipper and the plunger change only their own patch" {
+    provide { std.sys.Host, StageSys } {
+        let p = Picture.load("assets")?
+        defer StageSys.close(p.stage)
+        let g = Game.new(load_table("assets")?, Saved { theme: 3 }, 1)
+        g.motion.ball.at = math.Vec2.new(0.0, -40.0)
+        let rest = drawn(p, g)
+        let f = p.flippers
+        g.motion.turn[0] = 1.0
+        let (left, stray) = changed(p, rest, drawn(p, g), f.x, f.y, f.x + f.w / 2 + 8, f.y + f.h)
+        assert left > 4_000 && stray == 0
+        g.motion.turn[0] = 0.0
+        g.motion.pull = 1.0
+        let q = p.plunger
+        let (pulled, other) = changed(p, rest, drawn(p, g), q.x, q.y, q.x + q.w, q.y + q.h)
+        assert pulled > 1_000 && other == 0
+    }
+}
+
+test "the ball waiting on the plunger can be seen in every theme" {
+    provide { std.sys.Host, StageSys } {
+        let p = Picture.load("assets")?
+        defer StageSys.close(p.stage)
+        for theme in 0..8u64 {
+            let g = Game.new(load_table("assets")?, Saved { theme }, 1)
+            let (x, y) = p.view.project(math.Vec3.new(g.motion.ball.at.x, g.motion.ball.at.y, g.table.ball))
+            let px = drawn(p, g)
+            let brightest: u8 = 0
+            for dy in 0..20u64 { for dx in 0..20u64 { brightest = std.num.max(brightest, px[((y.to_u64() + dy - 10) * p.view.w + x.to_u64() + dx - 10) * 4 + 1]) } }
+            assert brightest > 150
+        }
+    }
+}

@@ -1,0 +1,244 @@
+namespace pinball
+
+priv fn new_game(seed: u64) -> Game needs { std.sys.Fs } fails { std.sys.IoError, std.Malformed, std.json.Bad } {
+    Game.new(load_table("assets")?, Saved {}, seed)
+}
+
+/// A simple player: swings a flipper when the ball is over it and falling, and never nudges.
+priv fn play_frame(mut g: Game, frame: u64) {
+    let b = g.motion.ball
+    if g.table.ready(g.motion) {
+        if g.motion.pulling { if g.motion.pull > 0.2 + (frame % 7).to_f32() * 0.06 { g.plunge(false) } } else { g.plunge(true) }
+    }
+    for i in 0..2u64 {
+        let x = if i == 0 { b.at.x + 1.25 } else { 0.75 - b.at.x }
+        g.flip(i == 1, x > 0.2 && x < 0.95 && b.at.y < -3.15 && b.at.y > -4.0 && b.vel.y < 1.0)
+    }
+}
+
+test "whole games, played by a simple player, end with sensible scores" {
+    provide { std.sys.Host } {
+        let total: u64 = 0
+        let seconds: f32 = 0.0
+        let novas: u64 = 0
+        let rings: u64 = 0
+        let mults: u64 = 0
+        for seed in 1..21u64 {
+            let g = new_game(seed)?
+            g.start()
+            let f: u64 = 0
+            while g.score.playing() {
+                play_frame(mut g, f + seed)
+                g.advance(1.0 / 60.0)
+                for p in g.plays {
+                    if p.sound == .Nova { novas += 1 }
+                    if p.sound == .Ring { rings += 1 }
+                    if p.sound == .Multiplier { mults += 1 }
+                }
+                g.plays.clear()
+                f += 1
+                assert f < 60 * 60 * 30
+            }
+            total += g.score.points
+            seconds += f.to_f32() / 60.0
+        }
+        std.sys.Stdio.eprintln("average score ${total / 20}, seconds a game ${seconds / 20.0}, novas $novas rings $rings multipliers $mults")
+        assert total / 20 > 3_000 && seconds / 20.0 > 30.0
+    }
+}
+
+test "scoring: targets, lanes and the ring pay out and reset" {
+    let s = Score {}
+    assert s.take(.Bumper(0)).is_empty() && s.points == 0
+    s.start()
+    for i in 0..5u64 { let _ = s.take(.Target(i)) }
+    assert s.points == 5 * 250
+    let last = s.take(.Target(5))
+    assert last.len() == 2 && last[1] == .Nova && s.points == 6 * 250 + NOVA_PAY && !s.targets[0]
+    for i in 0..3u64 { let _ = s.take(.Lane(i)) }
+    assert s.multiplier == 2 && !s.lanes[0]
+    let before = s.points
+    for _i in 0..RING { let _ = s.take(.Bumper(1)) }
+    assert s.points - before == (RING * 100 + RING_PAY) * 2 && s.ring == 0
+    // The next ring pays twice as much.
+    let again = s.points
+    for _i in 0..RING { let _ = s.take(.Bumper(1)) }
+    assert s.points - again == (RING * 100 + RING_PAY * 2) * 2
+}
+
+test "an aimed shot pays more, and at a lit target lights its neighbour, so three finish a side" {
+    let s = Score {}
+    s.start()
+    s.kicks = [false; 2]
+    let _ = s.take(.Target(1))
+    let _ = s.take(.Target(1))
+    assert count(s.targets) == 1 && s.points == 300
+    let _ = s.take(.Target(1), true)
+    assert count(s.targets) == 2 && s.points == 1_300
+    let last = s.take(.Target(1), true)
+    assert count(s.targets) == 3 && last[1] == .Ready(0) && s.kicks[0] && !s.kicks[1]
+}
+
+test "inner lanes light the top lanes too" {
+    let s = Score {}
+    s.start()
+    let _ = s.take(.Side(0))
+    let _ = s.take(.Side(1))
+    assert count(s.lanes) == 2 && s.multiplier == 1
+    let _ = s.take(.Side(0))
+    assert count(s.lanes) == 0 && s.multiplier == 2
+}
+
+test "three quick nudges tilt: nothing scores, the flippers die and the ball is not saved" {
+    provide { std.sys.Host } {
+        let g = new_game(1)?
+        g.start()
+        g.motion.ball = Ball { at: math.Vec2.new(-0.25, 0.0), vel: math.Vec2.new(0.0, 0.0) }
+        g.nudge(.Left)
+        assert g.motion.ball.vel.x < -1.0
+        for push in [Push.Right, .Up] {
+            for _i in 0..32u64 { g.advance(1.0 / 60.0) }
+            g.motion.ball = Ball { at: math.Vec2.new(-0.25, 0.0), vel: math.Vec2.new(0.0, 0.0) }
+            assert !g.score.tilted
+            g.nudge(push)
+        }
+        assert g.score.tilted && g.score.take(.Bumper(0)).is_empty()
+        g.flip(false, true)
+        assert !g.motion.held[0]
+        assert g.score.take(.Drain)[0] == .BallLost && !g.score.tilted && g.score.ball == 2
+    }
+}
+
+test "a lit kickback returns a ball from either outer lane once" {
+    provide { std.sys.Host } {
+        for side in 0..2u64 {
+            let g = new_game(1)?
+            g.start()
+            g.score.save = 0.0
+            g.motion.ball = Ball { at: math.Vec2.new(if side == 0 { -2.42 } else { 1.92 }, -1.9), vel: math.Vec2.new(0.0, -2.0) }
+            let top: f32 = -9.0
+            for _i in 0..90u64 { g.advance(1.0 / 60.0); top = std.f32.max(top, g.motion.ball.at.y) }
+            assert top > -0.9 && !g.score.kicks[side] && g.score.kicks[1 - side] && g.score.ball == 1
+        }
+    }
+}
+
+test "a quick drain is saved once, then three balls end the game and keep the best score" {
+    let s = Score {}
+    s.start()
+    let _ = s.take(.Bumper(0))
+    assert s.take(.Drain)[0] == .Saved && s.ball == 1
+    assert s.take(.Drain)[0] == .BallLost && s.ball == 2
+    s.save = 0.0
+    let _ = s.take(.Drain)
+    s.save = 0.0
+    assert s.take(.Drain)[0] == .GameOver && !s.playing()
+    s.start()
+    assert s.points == 0 && s.best == 100 && s.ball == 1
+}
+
+test "flippers move lit lanes, and grouped puts commas in" {
+    let s = Score { lanes: [true, false, false] }
+    s.shift_lanes(true)
+    assert s.lanes[1] && !s.lanes[0]
+    s.shift_lanes(false)
+    assert s.lanes[0]
+    assert grouped(0) == "0" && grouped(1005) == "1,005" && grouped(1234567) == "1,234,567" && grouped(20_040) == "20,040"
+}
+
+test "a bumper hit flashes that bumper only, then fades" {
+    provide { std.sys.Host } {
+        let g = new_game(1)?
+        let before = g.desk.glow(g.table)
+        g.desk.react(.Bumper(1))
+        let lit = g.desk.glow(g.table)
+        assert lit.gains[3][2] > before.gains[3][2] * 3.0 && lit.gains[2][2] == before.gains[2][2]
+        for _i in 0..120u64 { g.desk.advance(g.score, g.table, 0.016) }
+        assert g.desk.caps[1] < 0.001
+    }
+}
+
+
+
+test "the keyboard and the panel reach the game" {
+    provide { std.sys.Host, ui.WindowHost } {
+        let g = new_game(1)?
+        let r = ui.app.Runner.open_headless<ui.app.Main, Msg>()
+        defer r.close()
+        // The first tick hands the table the keyboard.
+        while g.wants_focus { let _ = turn_window(mut r, mut g) }
+        press(mut r, mut g, ui.engine.EV_KEY, ui.engine.HOST_KEY_LEFT)
+        assert !g.motion.held[0]
+        press(mut r, mut g, ui.engine.EV_KEY, ui.engine.HOST_KEY_SPACE)
+        assert g.score.playing()
+        press(mut r, mut g, ui.engine.EV_KEY, ui.engine.HOST_KEY_LEFT)
+        assert g.motion.held[0] && !g.motion.held[1]
+        press(mut r, mut g, ui.engine.EV_KEY_UP, ui.engine.HOST_KEY_LEFT)
+        assert !g.motion.held[0]
+        // Caps Lock on: the key goes down as a capital and comes up small.
+        press(mut r, mut g, ui.engine.EV_KEY, 65)
+        assert g.motion.held[0]
+        press(mut r, mut g, ui.engine.EV_FOCUS, 0)
+        assert !g.paused
+        press(mut r, mut g, ui.engine.EV_BLUR, 0)
+        assert g.paused && !g.motion.held[0]
+        let at = g.motion.ball.at.y
+        g.advance(0.05)
+        assert g.motion.ball.at.y == at && g.rolling().0 == 0.0
+        press(mut r, mut g, ui.engine.EV_FOCUS, 0)
+        assert g.paused
+        press(mut r, mut g, ui.engine.EV_KEY, ui.engine.HOST_KEY_SPACE)
+        assert !g.paused && g.score.playing()
+        press(mut r, mut g, ui.engine.EV_KEY, 53)
+        assert g.desk.themes[g.desk.picked].name == "Synthwave"
+        // A click near a theme's edge picks it too, and play goes on from the keyboard.
+        let s = ui.Scene.open<Msg>(256, WINDOW_W, WINDOW_H)
+        let sh = ui.FakeShell {}
+        let _ = s.step_with(g, mut sh, ui.OutlineText {}, view)
+        let .Some(chip) = s.rect_of(ui.key("root").child("panel").child("themes").index(3).child("Inferno")) else { assert false; return }
+        s.input_with(mut g, .Down { x: chip.x + 6.0, y: chip.y + 6.0 }, view, apply)
+        s.input_with(mut g, .Up { x: chip.x + 6.0, y: chip.y + 6.0 }, view, apply)
+        assert g.desk.themes[g.desk.picked].name == "Inferno"
+    }
+}
+
+priv fn view(g: Game, mut v: ui.View<Msg>) { draw(g, mut v, ui.ImageId.none()) }
+
+priv fn apply(mut g: Game, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> {
+    update(mut g, move msg, mut cmds)
+    move cmds
+}
+
+priv fn press(mut r: ui.app.Runner<ui.app.Main, Msg>, mut g: Game, kind: u32, code: i32) needs { ui.WindowHost } {
+    let _ = r.with_window(ui.app.MAIN) { mut win => let _ = win.post_event(kind, 0, code, 0) }
+    for _i in 0..3u64 { let _ = turn_window(mut r, mut g) }
+}
+
+/// The average score of `games` games by a player who may flip and may nudge all the time.
+priv fn typical(games: u64, flips: bool, mashes: bool) -> u64 needs { std.sys.Fs } fails { std.sys.IoError, std.Malformed, std.json.Bad } {
+    let total: u64 = 0
+    for seed in 1..games + 1 {
+        let g = new_game(seed)?
+        g.start()
+        let f: u64 = 0
+        while g.score.playing() && f < 60 * 60 * 20 {
+            if flips { play_frame(mut g, f + seed) } else if g.table.ready(g.motion) { g.plunge(g.motion.pull < 0.2 + (seed % 7).to_f32() * 0.1) }
+            if mashes { g.nudge(.Up) }
+            g.advance(1.0 / 60.0)
+            g.plays.clear()
+            f += 1
+        }
+        total += g.score.points
+    }
+    total / games
+}
+
+test "flipping pays far more than watching, and mashing nudge does not pay" {
+    provide { std.sys.Host } {
+        let playing = typical(8, true, false)?
+        let watching = typical(8, false, false)?
+        let mashing = typical(8, true, true)?
+        std.sys.Stdio.eprintln("playing $playing watching $watching mashing $mashing")
+        assert playing > watching * 4 && mashing < playing / 2
+    }
+}

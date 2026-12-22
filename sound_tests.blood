@@ -1,0 +1,36 @@
+namespace pinball
+
+test "every sound is audible, never clips, and ends without a click" {
+    for s in SOUNDS {
+        let x = s.samples()
+        let top: f32 = 0.0
+        for v in x { top = std.f32.max(top, std.f32.abs(v)) }
+        assert x.len() % 2 == 0 && x.len() > 4_000 && top > 0.1 && top < 0.75
+        if s != .Roll { assert std.f32.abs(x[x.len() - 1]) < 0.01 && std.f32.abs(x[0]) < 0.3 }
+    }
+}
+
+test "the rolling sound loops without a jump" {
+    let x = Sound.Roll.samples()
+    let step: f32 = 0.0
+    for i in 1..x.len() / 2 { step = std.f32.max(step, std.f32.abs(x[i * 2] - x[i * 2 - 2])) }
+    assert std.f32.abs(x[0] - x[x.len() - 2]) <= step
+}
+
+test "the mixer plays a cue on its side of the table, then falls silent" {
+    provide { SoundSys } {
+        let h = SoundSys.open()
+        defer SoundSys.close(h)
+        for s in SOUNDS { assert SoundSys.load(h, s.id(), s.samples()) == 1 }
+        SoundSys.play(h, Sound.Target.id(), 1.0, -0.8, 1.0)
+        let out: Vec<f32> = Vec.filled(96_256, 0.0)
+        assert SoundSys.render(h, mut out.view_of_mut()) == 1
+        let left: f32 = 0.0
+        let right: f32 = 0.0
+        for i in 0..out.len() / 2 {
+            left = std.f32.max(left, std.f32.abs(out[i * 2]))
+            right = std.f32.max(right, std.f32.abs(out[i * 2 + 1]))
+        }
+        assert left > 0.2 && right < left * 0.5 && out[out.len() - 1] == 0.0
+    }
+}

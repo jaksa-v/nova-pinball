@@ -1,0 +1,132 @@
+namespace pinball
+
+priv fn inside(b: Ball) -> bool {
+    if b.at.y <= 2.2 { return b.at.x > -2.45 && b.at.x < 2.45 }
+    b.at.sub(math.Vec2.new(0.0, 2.2)).length() < 2.45
+}
+
+priv fn ball(x: f32, y: f32, vx: f32, vy: f32) -> Motion {
+    Motion { ball: Ball { at: math.Vec2.new(x, y), vel: math.Vec2.new(vx, vy) } }
+}
+
+test "even a tap of the plunger gets the ball round the arch and into play" {
+    provide { std.sys.Host } {
+        let t = load_table("assets")?
+        for pull in [0.0f32, 0.5, 1.0] {
+            let m = t.rack()
+            let hits: Vec<Hit> = []
+            for _i in 0..STEPS / 2 { t.step(mut m, mut hits) }
+            assert t.ready(m)
+            m.pull = pull
+            assert t.release(mut m)
+            let out = false
+            for _i in 0..STEPS * 3 {
+                t.step(mut m, mut hits)
+                assert inside(m.ball)
+                if m.ball.at.x < 1.9 && !m.ball.in_lane() { out = true; break }
+            }
+            assert out
+        }
+    }
+}
+
+test "the ball rides the plunger down, and only a waiting ball can be launched" {
+    provide { std.sys.Host } {
+        let t = load_table("assets")?
+        let m = t.rack()
+        let hits: Vec<Hit> = []
+        m.pulling = true
+        for _i in 0..STEPS * 2 { t.step(mut m, mut hits) }
+        assert m.pull == 1.0 && std.f32.abs(m.ball.at.y - (t.plunger.y + t.ball - t.plunger.pull)) < 0.01
+        let away = ball(0.0, 0.0, 0.0, 0.0)
+        assert !t.release(mut away)
+    }
+}
+
+test "a flipper throws a ball resting on it hard enough to reach the top, never absurdly hard" {
+    provide { std.sys.Host } {
+        let t = load_table("assets")?
+        for side in 0..2u64 {
+            for j in 0..10u64 {
+                let along = 0.15 + j.to_f32() * 0.05
+                let m = ball(if side == 0 { -1.25 + along } else { 0.75 - along }, -3.2, 0.0, 0.0)
+                let hits: Vec<Hit> = []
+                for _i in 0..STEPS / 20 { t.step(mut m, mut hits) }
+                m.held[side] = true
+                let top: f32 = 0.0
+                for _i in 0..STEPS / 12 {
+                    t.step(mut m, mut hits)
+                    top = std.f32.max(top, m.ball.vel.length())
+                }
+                // The outer half is where real shots come from.
+                assert top < 17.5 && (along < 0.35 || top > 10.5)
+            }
+        }
+    }
+}
+
+test "the right pull on the plunger can reach each top lane" {
+    provide { std.sys.Host } {
+        let t = load_table("assets")?
+        let found: [bool; 3] = [false; 3]
+        for p in 0..101u64 {
+            let m = t.rack()
+            let hits: Vec<Hit> = []
+            for _i in 0..STEPS / 4 { t.step(mut m, mut hits) }
+            m.pull = p.to_f32() * 0.01
+            let _ = t.release(mut m)
+            for _i in 0..STEPS * 4 {
+                t.step(mut m, mut hits)
+                if m.ball.at.y < 2.9 && m.ball.at.x < 1.5 { break }
+            }
+            for h in hits { if h.part is .Lane(i) { found[i] = true } }
+        }
+        assert found[0] && found[1] && found[2]
+    }
+}
+
+test "a raised flipper holds the ball" {
+    provide { std.sys.Host } {
+        let t = load_table("assets")?
+        let m = ball(-1.2, -2.9, 0.0, 0.0)
+        m.held[0] = true
+        m.turn[0] = 1.0
+        let hits: Vec<Hit> = []
+        for _i in 0..STEPS * 4 { t.step(mut m, mut hits) }
+        assert m.ball.at.y > -3.6 && m.ball.vel.length() < 0.5
+    }
+}
+
+test "bumpers and slingshots throw the ball back faster than it came" {
+    provide { std.sys.Host } {
+        let t = load_table("assets")?
+        let hits: Vec<Hit> = []
+        let u = t.bumpers[2]
+        let b = ball(u.x, u.y - 0.7, 0.0, 3.0)
+        for _i in 0..STEPS / 10 { t.step(mut b, mut hits) }
+        assert hits[0].part == .Bumper(2) && b.ball.vel.y < -6.5
+        hits.clear()
+        let s = ball(-1.0, -1.7, -3.0, -1.0)
+        for _i in 0..STEPS / 5 { t.step(mut s, mut hits) }
+        assert hits[0].part == .Sling(0) && s.ball.vel.x > 3.0
+    }
+}
+
+test "each target and top lane reports its own number" {
+    provide { std.sys.Host } {
+        let t = load_table("assets")?
+        for i in 0..6u64 {
+            let y = -0.5 + (i % 3).to_f32() * 0.4
+            let m = if i < 3 { ball(-2.0, y, -6.0, 0.0) } else { ball(1.5, y, 6.0, 0.0) }
+            let hits: Vec<Hit> = []
+            for _i in 0..STEPS / 10 { t.step(mut m, mut hits) }
+            assert hits[0].part == .Target(i)
+        }
+        for i in 0..3u64 {
+            let m = ball(-0.85 + i.to_f32() * 0.6, 3.5, 0.0, -2.0)
+            let hits: Vec<Hit> = []
+            for _i in 0..STEPS / 5 { t.step(mut m, mut hits) }
+            assert hits.len() > 0 && hits[0].part == .Lane(i)
+        }
+    }
+}
