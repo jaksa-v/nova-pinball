@@ -71,6 +71,8 @@ function show(p) {
   const fresh = !p.playing && p.ball === '–'
   for (const [name, on] of [['live', p.live], ['waiting', p.waiting], ['fresh', fresh]]) page.toggle(name, on)
   $('title').textContent = p.live || fresh ? '' : p.message
+  $('top').textContent = p.best === '0' ? '' : `Best score ${p.best}`
+  $('points').style.setProperty('--digits', p.points.length)
   const [left, right] = p.waiting ? ['Hold to launch', 'Hold to launch'] : ['Left flipper', 'Right flipper']
   $('pads').children[0].firstChild.textContent = left
   $('pads').children[1].firstChild.textContent = right
