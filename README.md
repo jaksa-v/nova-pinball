@@ -12,7 +12,11 @@ There are eight themes in all.
 
 ## Play
 
-You need a Mac with Apple Silicon, macOS 15 or later, and [Blood](https://github.com/anomalyco/blood#get-started).
+**[Download Nova Pinball](https://github.com/jaksa-v/nova-pinball/releases/latest/download/Nova-Pinball.dmg)** (59 MB), open it and drag the game into Applications. You need a Mac with Apple Silicon and macOS 15 or later.
+
+## Build it yourself
+
+You also need [Blood](https://github.com/anomalyco/blood#get-started).
 
 ```sh
 git clone https://github.com/jaksa-v/nova-pinball
