@@ -178,6 +178,14 @@ pub fn Game.rolling(g: Game) -> (f32, f32) {
 }
 
 pub fn update(mut g: Game, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
+    g.act(msg)
+    if g.wants_focus || msg == .Start || msg == .Mute || msg == .Pause || msg is .Pick(_) {
+        cmds.focus(table_id())
+        g.wants_focus = false
+    }
+}
+
+pub fn Game.act(mut g: Game, msg: Msg) {
     match msg {
         .Tick => {}
         .Start => g.start()
@@ -189,10 +197,6 @@ pub fn update(mut g: Game, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
         .Pause => g.pause(!g.paused)
         .Front(front) => if !front { g.pause(true) }
         .LetGo => g.let_go()
-    }
-    if g.wants_focus || msg == .Start || msg == .Mute || msg == .Pause || msg is .Pick(_) {
-        cmds.focus(table_id())
-        g.wants_focus = false
     }
 }
 

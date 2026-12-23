@@ -1,6 +1,6 @@
 # Nova Pinball
 
-A pinball game for the Mac. The table is modelled and lit in Blender, and played live in [Blood](https://github.com/anomalyco/blood), with a chrome ball that reflects everything around it.
+A pinball game for the browser and the Mac. The table is modelled and lit in Blender, and played live in [Blood](https://github.com/anomalyco/blood), with a chrome ball that reflects everything around it.
 
 ![The table in the Synthwave theme](docs/synthwave.jpg)
 
@@ -12,7 +12,9 @@ There are eight themes in all.
 
 ## Play
 
-**[Download Nova Pinball](https://github.com/jaksa-v/nova-pinball/releases/latest/download/Nova-Pinball.dmg)** (59 MB), open it and drag the game into Applications. You need a Mac with Apple Silicon and macOS 15 or later.
+**[Play in your browser](https://jaksav.com/pinball/play)**, on any computer or phone with an up-to-date browser. It loads about 3 MB.
+
+Or **[download it for the Mac](https://github.com/jaksa-v/nova-pinball/releases/latest/download/Nova-Pinball.dmg)** (59 MB), open it and drag the game into Applications. You need a Mac with Apple Silicon and macOS 15 or later.
 
 ## Build it yourself
 
@@ -41,6 +43,13 @@ mac/dmg.sh
 They open it and drag the game into Applications. They need a Mac with Apple Silicon and macOS 15 or later, but not Blood.
 
 If you have a paid Apple developer account, the script has Apple check the image, so it opens without a warning. The top of `mac/dmg.sh` says how to set that up. Otherwise macOS says the app was "Not Opened" the first time. Click Done (not Move to Trash), open System Settings › Privacy & Security, scroll down and click Open Anyway.
+
+To build the browser version and try it at http://localhost:8000/play.html:
+
+```sh
+web/build.sh web/dist
+python3 -m http.server -d web/dist
+```
 
 | Key | Does |
 |---|---|
@@ -73,7 +82,7 @@ The panel shows each goal, what it pays right now and how far along it is.
 
 The game pauses by itself when another window comes to the front.
 
-The best score, theme and sound setting are kept in `~/Library/Application Support/Nova Pinball/saved.json`.
+The best score, theme and sound setting are kept in `~/Library/Application Support/Nova Pinball/saved.json`, or by the browser. On a touch screen, hold the table and let go to launch, and tap its left or right half to flip.
 
 ## How it works
 
@@ -94,7 +103,11 @@ The sounds are made from scratch when the game starts, so there are no audio fil
 | `screen.blood` | the table view and side panel |
 | `main.blood` | the window loop and saved settings |
 | `mac/` | the app's icon and packaging |
+| `web.blood` | the same game for the browser, as WebAssembly |
+| `web/` | the browser's page, shader (`table.frag`), sound mixer and art |
 | `native/` | the shader (`table.metal`), its host (`stage.m`) and the sound mixer (`sound.m`) |
+
+The browser version runs the same Blood code for the ball, rules, lights and sounds. Only the drawing and mixing are written again, in WebGL 2 and Web Audio, so a change to `table.metal` also belongs in `table.frag`. Its art is the same renders on a logarithmic scale in 8-bit AVIF files, which takes them from 85 MB to 3.
 
 To add a theme, add it to the list in `lights.blood`.
 
@@ -110,6 +123,8 @@ python3 blender/pack.py blender/out/full assets
 python3 blender/pack.py --parts blender/out/parts assets
 ba --session pinball session.shutdown
 ```
+
+Then make the browser's copy of the art with `npm install --prefix web` and `node web/pack.mjs`.
 
 To redo the app's icon, run `SESSION=icon blender/ba.sh icon.js`, which uses a Blender session of its own.
 

@@ -26,12 +26,7 @@ pub fn draw(g: Game, mut v: ui.View<Msg>, image: ui.ImageId) {
         v.col("panel", ui.Box { w: .Fixed(PANEL_W), h: .Fixed(size.h), gap: 20.0 }) { mut v =>
             score_board(g, mut v, t)
             // One button in one place, so nothing below it ever moves.
-            let (label, does): (str, Msg) = match g.score.phase {
-                .Attract => ("Start game", .Start)
-                .Playing => (if g.paused { "Resume" } else { "Pause" }, .Pause)
-                .Over => ("Play again", .Start)
-            }
-            ui.kit.button(mut v, "game", label, ui.kit.ButtonStyle { size: .Lg, fill: true }, .Dark, does)
+            ui.kit.button(mut v, "game", g.button(), ui.kit.ButtonStyle { size: .Lg, fill: true }, .Dark, if g.score.playing() { .Pause } else { .Start })
             goals(g.score, mut v, t)
             theme_grid(g, mut v, t)
             v.space()
@@ -41,6 +36,17 @@ pub fn draw(g: Game, mut v: ui.View<Msg>, image: ui.ImageId) {
         }
     }
 }
+
+/// What the main button does right now.
+pub fn Game.button(g: Game) -> str {
+    match g.score.phase {
+        .Attract => "Start game"
+        .Playing => if g.paused { "Resume" } else { "Pause" }
+        .Over => "Play again"
+    }
+}
+
+pub fn Score.ball_text(s: Score) -> str { if s.phase == .Attract { "–" } else { "${s.ball} of $BALLS" } }
 
 priv fn score_board(g: Game, mut v: ui.View<Msg>, t: ui.Theme) {
     let s = g.score
@@ -52,8 +58,7 @@ priv fn score_board(g: Game, mut v: ui.View<Msg>, t: ui.Theme) {
             v.text("value", grouped(s.points), v.style(ui.Style { font: ui.Font.sized(40.0, ui.FACE_SEMIBOLD) }))
         }
         v.row("facts", ui.Box { gap: 24.0 }) { mut v =>
-            let ball = if s.phase == .Attract { "–" } else { "${s.ball} of $BALLS" }
-            for (name, text) in [("Ball", move ball), ("Bonus", "×${s.multiplier}"), ("Best", grouped(s.best))] {
+            for (name, text) in [("Ball", s.ball_text()), ("Bonus", "×${s.multiplier}"), ("Best", grouped(s.best))] {
                 v.col(name, ui.Box { gap: 2.0 }) { mut v =>
                     v.text("label", name, label)
                     v.text("value", text, value)
@@ -66,24 +71,31 @@ priv fn score_board(g: Game, mut v: ui.View<Msg>, t: ui.Theme) {
     }
 }
 
-/// What to aim for, what it pays right now, and how far along it is.
+/// One line of the goals: what to aim for and what it pays right now, and how far along it is.
+@derive(std.Json)
+pub struct Goal { pub key: str, pub what: str, pub done: str }
+
+pub fn Score.goals(s: Score) -> Vec<Goal> {
+    let kicks = if s.kicks[0] && s.kicks[1] { "both ready" } else if s.kicks[0] { "left ready" } else if s.kicks[1] { "right ready" } else { "used" }
+    let next = std.num.min(s.multiplier + 1, TOP_MULTIPLIER)
+    [
+        Goal { key: "ring", what: "Hit bumpers: ${grouped(s.ring_pay() * s.multiplier)}", done: "${s.ring} of $RING" }
+        Goal { key: "targets", what: "Side targets: ${grouped(NOVA_PAY * s.multiplier)}", done: "${count(s.targets)} of 6" }
+        Goal { key: "lanes", what: "Top lanes: bonus ×$next", done: "${count(s.lanes)} of 3" }
+        Goal { key: "kicks", what: if s.kicks[0] && s.kicks[1] { "Kickbacks" } else { "Kickback: 3 targets a side" }, done: kicks }
+    ]
+}
+
 priv fn goals(s: Score, mut v: ui.View<Msg>, t: ui.Theme) {
     let small = v.style(ui.Style { color: .Some(t.muted), font: ui.Font.sized(12.0, ui.FACE_MEDIUM) })
     let does = v.style(ui.Style { color: .Some(t.text), font: ui.Font.sized(12.0, ui.FACE_REGULAR) })
-    let kicks = if s.kicks[0] && s.kicks[1] { "both ready" } else if s.kicks[0] { "left ready" } else if s.kicks[1] { "right ready" } else { "used" }
-    let next = std.num.min(s.multiplier + 1, TOP_MULTIPLIER)
     v.col("goals", ui.Box { gap: 6.0 }) { mut v =>
         v.text("label", "Goals", small)
-        for (key, what, done) in [
-            ("ring", "Hit bumpers: ${grouped(s.ring_pay() * s.multiplier)}", "${s.ring} of $RING")
-            ("targets", "Side targets: ${grouped(NOVA_PAY * s.multiplier)}", "${count(s.targets)} of 6")
-            ("lanes", "Top lanes: bonus ×$next", "${count(s.lanes)} of 3")
-            ("kicks", if s.kicks[0] && s.kicks[1] { "Kickbacks" } else { "Kickback: 3 targets a side" }, kicks.clone())
-        ] {
-            v.row(key, ui.Box { w: .Fill }) { mut v =>
-                v.text("what", what, does)
+        for g in s.goals() {
+            v.row(g.key, ui.Box { w: .Fill }) { mut v =>
+                v.text("what", g.what, does)
                 v.space()
-                v.text("done", done, small)
+                v.text("done", g.done, small)
             }
         }
     }
@@ -101,7 +113,7 @@ pub fn Game.message(g: Game) -> str {
 }
 
 /// The neon's colour, lightened enough to read on black.
-priv fn accent(g: Game) -> ui.Color {
+pub fn accent(g: Game) -> ui.Color {
     let c = g.desk.themes[g.desk.picked].left.light(0.8)
     ui.Color { r: 0.2 + c[0], g: 0.2 + c[1], b: 0.2 + c[2], a: 1.0 }
 }
@@ -117,6 +129,9 @@ priv fn theme_grid(g: Game, mut v: ui.View<Msg>, t: ui.Theme) {
     }
 }
 
+/// The second colour that stands for a theme, next to the neon's own.
+pub fn Theme.second(t: Theme) -> Tint { if t.left.hue == t.right.hue { t.lamp_a } else { t.right } }
+
 priv fn theme_chip(mut v: ui.View<Msg>, theme: Theme, i: u64, picked: bool, t: ui.Theme) {
     let st = v.style(ui.Style {
         radius: 8.0, pad: ui.Insets { top: 9.0, bottom: 9.0, left: 37.0, right: 6.0 }, border_w: 1.0
@@ -124,12 +139,11 @@ priv fn theme_chip(mut v: ui.View<Msg>, theme: Theme, i: u64, picked: bool, t: u
         bg: .Some(t.surface), hover_bg: .Some(ui.Color.over_srgb(t.surface, t.text, 0.08))
         font: ui.Font.aligned(12.5, ui.FACE_MEDIUM, .Left)
     })
-    let second = if theme.left.hue == theme.right.hue { theme.lamp_a } else { theme.right }
     v.stack(theme.name, ui.Box { w: .Fill }) { mut v =>
         v.button_box("pick", theme.name, .Fill, .Hug, st, .Pick(i))
         let inset = v.style(ui.Style { pad: ui.Insets.xy(11.0, 0.0) })
         v.row("dots", ui.Box { h: .Fixed(35.0), gap: 3.0, align: .Center, style: inset }) { mut v =>
-            for (key, tint) in [("a", theme.left), ("b", second)] {
+            for (key, tint) in [("a", theme.left), ("b", theme.second())] {
                 let c = tint.light(1.0)
                 v.rect(key, ui.Box { w: .Fixed(8.0), h: .Fixed(8.0), style: v.style(ui.Style { radius: 4.0, bg: .Some(ui.Color { r: c[0], g: c[1], b: c[2], a: 1.0 }) }) })
             }

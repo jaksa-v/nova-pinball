@@ -1,0 +1,162 @@
+/// The game in a browser: what web/game.js calls. The page draws the frame and the panel and plays
+/// the sounds; everything else is the same code as the Mac app.
+namespace pinball
+
+struct Web {
+    game: Game
+    picture: Picture
+}
+
+/// What the panel beside the table shows.
+@derive(std.Json)
+struct Panel {
+    points: str
+    ball: str
+    bonus: str
+    best: str
+    message: str
+    /// The message's colour, in linear light.
+    accent: Vec<f32>
+    button: str
+    goals: Vec<Goal>
+    playing: bool
+    /// The clock is running, so frames are worth drawing at full speed.
+    live: bool
+    /// A touch on the table should pull the plunger rather than flip.
+    waiting: bool
+    saved: Saved
+}
+
+@derive(std.Json)
+struct Swatch { name: str, left: Vec<f32>, right: Vec<f32> }
+
+/// Starts the game from the text of layout.json, view.json and parts.json, and returns its handle, or 0.
+@export("nova_web_open")
+pub fn nova_web_open(layout: [u8], view: [u8], parts: [u8], best: u32, theme: u32, muted: u32, seed: u32) -> u64 {
+    try {
+        let table = std.json.decode<Table>(std.text.from_utf8_slice(layout)?)?
+        let moving = std.json.decode<Vec<Moving>>(std.text.from_utf8_slice(parts)?)?
+        let picture = Picture { view: std.json.decode<View>(std.text.from_utf8_slice(view)?)?, flippers: moving[0].clone(), plunger: moving[1].clone(), stage: 0 }
+        let saved = Saved { best: best.to_u64(), theme: theme.to_u64(), muted: muted != 0 }
+        std.hot.box_new<Web>(Web { game: Game.new(move table, saved, seed.to_u64()), picture: move picture })
+    } catch {
+        std.Malformed {} => 0
+        std.json.Bad { .. } => 0
+    }
+}
+
+/// Runs the table for `dt` seconds and writes the shader's Frame. Returns how many floats that is.
+@export("nova_web_frame")
+pub fn nova_web_frame(handle: u64, dt: f32, mut out: [f32]) -> u32 {
+    let w = std.hot.box_take<Web>(handle)
+    defer { std.hot.box_put<Web>(handle, move w) }
+    w.game.advance(dt)
+    let f = w.picture.describe(w.game.table, w.game.motion, w.game.desk.glow(w.game.table))
+    for i in 0..std.num.min(f.len(), out.len()) { out[i] = f[i] }
+    f.len().to_u32()
+}
+
+/// A key going down or up: its character, or 1 to 6 for left, right, up, down, space and escape.
+/// Returns 1 if the game uses that key.
+@export("nova_web_key")
+pub fn nova_web_key(handle: u64, code: u32, down: u32) -> u32 {
+    let key: ui.KeyIn = match code {
+        1 => .Left
+        2 => .Right
+        3 => .Up
+        4 => .Down
+        5 => .Space
+        6 => .Escape
+        _ => .Char { ch: code }
+    }
+    // A key that does nothing on its way up is still the game's.
+    let uses = key_msg(key, true) is .Some(_)
+    if key_msg(key, down != 0) is .Some(m) { act(handle, m) }
+    if uses { 1 } else { 0 }
+}
+
+/// The panel's buttons, and touches on the table.
+@export("nova_web_do")
+pub fn nova_web_do(handle: u64, what: u32, value: u32) {
+    act(handle, match what {
+        0 => .Start
+        1 => .Pause
+        2 => .Mute
+        3 => .Pick(value.to_u64())
+        4 => .Front(value != 0)
+        5 => .LetGo
+        6 => .Plunge(value != 0)
+        7 => .Flip { right: false, down: value != 0 }
+        _ => .Flip { right: true, down: value != 0 }
+    })
+}
+
+priv fn act(handle: u64, m: Msg) {
+    let w = std.hot.box_take<Web>(handle)
+    defer { std.hot.box_put<Web>(handle, move w) }
+    w.game.act(m)
+}
+
+/// Writes the panel as JSON and returns its length.
+@export("nova_web_panel")
+pub fn nova_web_panel(handle: u64, mut out: [u8]) -> u32 {
+    let w = std.hot.box_take<Web>(handle)
+    defer { std.hot.box_put<Web>(handle, move w) }
+    let g = w.game
+    let c = accent(g)
+    put(std.json.encode(Panel {
+        points: grouped(g.score.points), ball: g.score.ball_text(), bonus: "×${g.score.multiplier}", best: grouped(g.score.best)
+        message: g.message(), accent: [c.r, c.g, c.b], button: g.button(), goals: g.score.goals()
+        playing: g.score.playing(), live: g.score.playing() && !g.paused
+        waiting: !g.score.playing() || g.paused || g.motion.ball.in_lane(), saved: g.saved()
+    }), mut out)
+}
+
+/// Writes every theme's name and two colours as JSON and returns its length.
+@export("nova_web_themes")
+pub fn nova_web_themes(mut out: [u8]) -> u32 {
+    let all: Vec<Swatch> = []
+    for t in themes() {
+        let a = t.left.light(1.0)
+        let b = t.second().light(1.0)
+        all.push(Swatch { name: t.name.clone(), left: [a[0], a[1], a[2]], right: [b[0], b[1], b[2]] })
+    }
+    put(std.json.encode(all), mut out)
+}
+
+priv fn put(text: str, mut out: [u8]) -> u32 {
+    let b = std.bytes.of_str(text)
+    for i in 0..std.num.min(b.len(), out.len()) { out[i] = b[i] }
+    b.len().to_u32()
+}
+
+/// Writes the rolling sound's gain and rate and the volume, then four numbers for each sound to
+/// play now: its id, gain, pan and rate. Returns how many sounds there are.
+@export("nova_web_hear")
+pub fn nova_web_hear(handle: u64, mut out: [f32]) -> u32 {
+    let w = std.hot.box_take<Web>(handle)
+    defer { std.hot.box_put<Web>(handle, move w) }
+    let (gain, rate) = w.game.rolling()
+    out[0] = gain
+    out[1] = rate
+    out[2] = if w.game.muted { 0.0 } else { 0.8 }
+    let n = std.num.min(w.game.plays.len(), (out.len() - 3) / 4)
+    for i in 0..n {
+        let p = w.game.plays[i]
+        out[3 + i * 4] = p.sound.id().to_f32()
+        out[4 + i * 4] = p.gain
+        out[5 + i * 4] = p.pan
+        out[6 + i * 4] = p.rate
+    }
+    w.game.plays.clear()
+    n.to_u32()
+}
+
+/// Synthesizes sound `id` as 48 kHz stereo and returns how many floats it has, or 0 if there is no such sound.
+@export("nova_web_sound")
+pub fn nova_web_sound(id: u32, mut out: [f32]) -> u32 {
+    if id.to_u64() >= SOUNDS.len() { return 0 }
+    let s = SOUNDS[id.to_u64()].samples()
+    for i in 0..std.num.min(s.len(), out.len()) { out[i] = s[i] }
+    s.len().to_u32()
+}

@@ -1,0 +1,88 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Play Nova Pinball</title>
+<meta name="description" content="A pinball game you can play in your browser.">
+<meta name="theme-color" content="#08080b">
+<meta property="og:title" content="Play Nova Pinball">
+<meta property="og:description" content="A pinball game you can play in your browser.">
+<!--SITE-->
+<style>
+  :root { color-scheme: dark; --text: #f4f4f6; --muted: #9b9ba3; --surface: #17171b; --border: #2c2c32; --pad: 20px; }
+  * { box-sizing: border-box; margin: 0; }
+  [hidden] { display: none !important; }
+  body { background: #08080b; color: var(--text); font: 12px/1.35 system-ui, sans-serif; min-height: 100dvh; padding: var(--pad); display: flex; gap: var(--pad); justify-content: center; align-items: center; }
+  #stage { position: relative; height: max(320px, min(100dvh - 2 * var(--pad), (100vw - 240px - 3 * var(--pad)) * 1.3125)); aspect-ratio: 1280 / 1680; flex: none; }
+  #table { width: 100%; height: 100%; display: block; border-radius: 14px; background: #0c0c10; touch-action: none; user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; }
+  #cover { position: absolute; inset: 0; display: grid; place-content: center; padding: 40px; text-align: center; font-size: 15px; color: var(--muted); }
+  #panel { width: 240px; flex: none; display: flex; flex-direction: column; gap: 20px; height: max(320px, min(100dvh - 2 * var(--pad), (100vw - 240px - 3 * var(--pad)) * 1.3125)); }
+  h1 { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+  h2, dt { font-size: 12px; font-weight: 500; color: var(--muted); }
+  dl { display: flex; flex-wrap: wrap; gap: 14px 24px; }
+  dd { font-size: 17px; font-weight: 600; font-variant-numeric: tabular-nums; }
+  dl .big { width: 100%; }
+  .big dd { font-size: 40px; line-height: 1.2; }
+  #message { height: 20px; font-size: 15px; font-weight: 600; margin-top: 14px; }
+  button { font: 500 13px/1 system-ui, sans-serif; color: var(--text); background: var(--surface); border: 1px solid var(--border); border-radius: 8px; padding: 10px; width: 100%; cursor: pointer; touch-action: manipulation; }
+  button:hover { background: #212126; }
+  button:focus-visible, a:focus-visible { outline: 2px solid var(--text); outline-offset: 2px; }
+  #game { font-size: 14px; padding: 13px; }
+  #goals { list-style: none; padding: 0; margin-top: 6px; display: grid; gap: 6px; }
+  #goals li { display: flex; justify-content: space-between; min-height: 16px; }
+  #goals span + span { color: var(--muted); }
+  #themes { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin-top: 8px; }
+  #themes button { display: flex; align-items: center; gap: 3px; font-size: 12.5px; }
+  #themes i { width: 8px; height: 8px; border-radius: 4px; }
+  #themes i + i { margin-right: 6px; }
+  #themes [aria-pressed=true] { border-color: var(--text); }
+  #keys { margin-top: auto; display: grid; grid-template-columns: 44px 1fr; gap: 7px 10px; color: var(--muted); }
+  #keys b { font-weight: 500; color: var(--text); }
+  a { color: var(--muted); text-align: center; }
+  a:hover { color: var(--text); }
+  .touch { display: none; }
+  @media (max-height: 829px) { #keys { display: none; } #sound { margin-top: auto; } #panel { gap: 16px; } }
+  @media (max-height: 700px) { #panel { gap: 12px; overflow-y: auto; } #panel button { padding: 8px; } #message { margin-top: 8px; } .big dd { font-size: 32px; } }
+  @media (max-width: 720px) {
+    body { flex-direction: column; justify-content: flex-start; --pad: 14px; }
+    #stage { order: 1; height: auto; width: min(100%, (100dvh - 150px) / 1.3125); }
+    #panel { display: contents; }
+    #panel > * { order: 2; width: 100%; }
+    #panel > #board { order: 0; }
+    dl { flex-wrap: nowrap; align-items: end; gap: 18px; }
+    dl .big { width: auto; margin-right: auto; }
+    .big dd { font-size: 28px; }
+    #message { margin-top: 6px; }
+    #sound { margin: 0; }
+  }
+  @media (hover: none) and (pointer: coarse) { #keys { display: none; } .touch { display: block; color: var(--muted); } }
+</style>
+</head>
+<body>
+<h1>Nova Pinball</h1>
+<main id="stage">
+  <canvas id="table" width="1280" height="1680" role="img" aria-label="The pinball table"></canvas>
+  <p id="cover">Loading the table…</p>
+</main>
+<section id="panel" aria-label="Score and settings">
+  <div id="board">
+    <dl>
+      <div class="big"><dt>Score</dt><dd id="points">0</dd></div>
+      <div><dt>Ball</dt><dd id="ball">–</dd></div>
+      <div><dt>Bonus</dt><dd id="bonus">×1</dd></div>
+      <div><dt>Best</dt><dd id="best">0</dd></div>
+    </dl>
+    <p id="message" aria-live="polite"></p>
+  </div>
+  <button id="game">Start game</button>
+  <p class="touch">Hold the table and let go to launch the ball. Tap its left or right half to flip.</p>
+  <div><h2>Goals</h2><ul id="goals"><li><span></span><span></span></li><li><span></span><span></span></li><li><span></span><span></span></li><li><span></span><span></span></li></ul></div>
+  <div><h2>Theme</h2><div id="themes"></div></div>
+  <div id="keys"><b>← →</b><span>Flippers</span><b>Space</b><span>Hold and release to launch</span><b>↑ Q E</b><span>Nudge up, left, right</span><b>P</b><span>Pause</span></div>
+  <button id="sound">Turn sound off</button>
+  <a href="./">About the game</a>
+</section>
+<script type="module" src="play/game.js"></script>
+</body>
+</html>

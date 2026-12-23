@@ -13,3 +13,5 @@
 /blender/*.blend1
 /dist/
 .DS_Store
+node_modules/
+/web/dist/
