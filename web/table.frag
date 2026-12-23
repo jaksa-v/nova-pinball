@@ -28,6 +28,7 @@ uniform vec4 F[90];                          // Picture.describe's frame
 #define PROBE(i) F[85 + (i)].xy
 
 uniform int RAYS;                            // rays per ball pixel are this squared
+uniform float SCALE;                         // canvas pixels per picture pixel, at most 1
 uniform vec2 DEPTH;                          // a height's lowest value and its range
 uniform float BASE;                          // art.json's a
 uniform float TOP[GROUPS];                   // each layer's scale: log(1 + its brightest / a)
@@ -156,12 +157,13 @@ float unshadowed(int g, vec3 q) {
 
 // The table's own light at a pixel, less what the ball blocks when it shows the playfield near it.
 // `grain` hides the steps of the 8-bit layers.
-vec3 lit(ivec2 p, vec3 q, bool shaded, float grain) {
+vec3 lit(vec2 at, vec3 q, bool shaded, float grain) {
+    ivec2 p = ivec2(at);
     Part a = part_at(p);
     bool lo = a.kind != 0 && part_moved(a, a.k), hi = a.kind != 0 && a.t > 0. && part_moved(a, a.k + 1);
     vec3 c = vec3(0);
     for (int g = 0; g < GROUPS; g++) {
-        vec3 v = stretch(texelFetch(layers, ivec3(p, g), 0).rgb + grain, TOP[g]);
+        vec3 v = stretch(textureLod(layers, vec3(at / vec2(W, H), g), 0.).rgb + grain, TOP[g]);
         if (lo || hi) v = mix(lo ? part_light(a, a.k, g) : v, hi ? part_light(a, a.k + 1, g) : v, a.t);
         vec3 k = g == NEON ? neon_at(q.x) : g >= INSERTS ? near_lamps(p, g - INSERTS) : GAIN(g);
         c += max(v, 0.) * k * (shaded ? unshadowed(g, q) : 1.);
@@ -211,7 +213,7 @@ vec3 mirror(vec3 hit, vec3 d) {
     if (r.z < -0.02) {
         vec3 q = hit - r * (hit.z / r.z);
         vec2 p = project(q);
-        if (abs(q.x) < 2.55 && q.y > -3.95 && q.y < 4.5 && all(greaterThanEqual(p, vec2(0))) && p.x < float(W) && p.y < float(H)) return lit(ivec2(p), q, true, 0.) * tint;
+        if (abs(q.x) < 2.55 && q.y > -3.95 && q.y < 4.5 && all(greaterThanEqual(p, vec2(0))) && p.x < float(W) && p.y < float(H)) return lit(floor(p) + 0.5, q, true, 0.) * tint;
     }
     float lane = BALL.x > LANE_X ? 1. - smoothstep(1.3, 2.1, BALL.y) : 0.;
     vec3 c = vec3(0);
@@ -222,20 +224,21 @@ vec3 mirror(vec3 hit, vec3 d) {
     return c * tint;
 }
 
-vec3 shade(ivec2 p, float grain) {
+vec3 shade(vec2 at, float grain) {
+    ivec2 p = ivec2(at);
     vec3 place = place_of(p);
     float gap = length(place.xy - BALL.xy);
     bool field = place.z < FIELD_Z && place.z > -0.05;
-    vec3 light = lit(p, place, field && gap < REACH, grain);
+    vec3 light = lit(at, place, field && gap < REACH, grain);
     if (gap > REACH) return light;
-    vec3 eye = EYE.xyz, d = ray_to(vec2(p) + 0.5);
+    vec3 eye = EYE.xyz, d = ray_to(at);
     float along = dot(BALL.xyz - eye, d);
     bool ball = length(eye + d * along - BALL.xyz) < BALL.w + along / EYE.w && dot(place - eye, d) > along - BALL.w * 0.5;
     if (!ball && !field) return light;
     vec3 sum = vec3(0);
     float weight = 0., cover = 0.;
     for (int k = 0; k < RAYS * RAYS; k++) {
-        vec3 e = ray_to(vec2(p) + (vec2(k % RAYS, k / RAYS) + 0.5) / float(RAYS)), from = eye;
+        vec3 e = ray_to(at + ((vec2(k % RAYS, k / RAYS) + 0.5) / float(RAYS) - 0.5) / SCALE), from = eye;
         if (!ball) { from = eye + e * ((place.z - eye.z) / e.z); e.z = -e.z; } // the ball, seen in the clear coat
         float t = sphere(from, e);
         if (t < 0.) continue;
@@ -251,9 +254,9 @@ vec3 shade(ivec2 p, float grain) {
 }
 
 void main() {
-    vec2 at = vec2(gl_FragCoord.x, float(H) - gl_FragCoord.y);
-    float noise = fract(52.9829189 * fract(dot(at, vec2(0.06711056, 0.00583715)))) - 0.5;
-    vec3 x = shade(ivec2(at), noise / 255.);
+    vec2 spot = gl_FragCoord.xy, at = vec2(spot.x / SCALE, float(H) - spot.y / SCALE);
+    float noise = fract(52.9829189 * fract(dot(at * SCALE, vec2(0.06711056, 0.00583715)))) - 0.5;
+    vec3 x = shade(at, noise / 255.);
     vec3 t = clamp(x * (2.51 * x + 0.03) / (x * (2.43 * x + 0.59) + 0.14), 0., 1.); // filmic curve
     vec3 s = mix(t * 12.92, 1.055 * pow(max(t, 1e-5), vec3(1. / 2.4)) - 0.055, step(0.0031308, t));
     color = vec4(s + noise / 255., 1);       // hides banding in dark glows

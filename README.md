@@ -82,7 +82,7 @@ The panel shows each goal, what it pays right now and how far along it is.
 
 The game pauses by itself when another window comes to the front.
 
-The best score, theme and sound setting are kept in `~/Library/Application Support/Nova Pinball/saved.json`, or by the browser. On a touch screen, hold the table and let go to launch, and tap its left or right half to flip.
+The best score, theme and sound setting are kept in `~/Library/Application Support/Nova Pinball/saved.json`, or by the browser. On a touch screen, hold and let go to launch, tap the left or right side to flip, and swipe to nudge.
 
 ## How it works
 

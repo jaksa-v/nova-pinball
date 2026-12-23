@@ -9,6 +9,18 @@
 <meta property="og:title" content="Play Nova Pinball">
 <meta property="og:description" content="A pinball game you can play in your browser.">
 <!--SITE-->
+<script>
+  // Phones, tablets held upright and narrow windows get the full-screen layout.
+  for (const [name, query] of [
+    ['phone', '(max-width: 720px), (pointer: coarse) and (orientation: portrait), (pointer: coarse) and (max-height: 500px)'],
+    ['touch-screen', '(hover: none) and (pointer: coarse)'],
+  ]) {
+    const m = matchMedia(query), set = () => document.documentElement.classList.toggle(name, m.matches)
+    set()
+    m.addEventListener('change', set)
+  }
+  document.documentElement.classList.add('fresh')
+</script>
 <style>
   :root { color-scheme: dark; --text: #f4f4f6; --muted: #9b9ba3; --surface: #17171b; --border: #2c2c32; --pad: 20px; }
   * { box-sizing: border-box; margin: 0; }
@@ -42,21 +54,71 @@
   a { color: var(--muted); text-align: center; }
   a:hover { color: var(--text); }
   .touch { display: none; }
+  #sheet, #last { display: contents; }
+  #title, #pause, #pads, .touch { display: none; }
+  .touch-screen #keys { display: none; }
+  .touch-screen .touch { display: block; color: var(--muted); }
   @media (max-height: 829px) { #keys { display: none; } #sound { margin-top: auto; } #panel { gap: 16px; } }
-  @media (max-height: 700px) { #panel { gap: 12px; overflow-y: auto; } #panel button { padding: 8px; } #message { margin-top: 8px; } .big dd { font-size: 32px; } }
-  @media (max-width: 720px) {
-    body { flex-direction: column; justify-content: flex-start; --pad: 14px; }
-    #stage { order: 1; height: auto; width: min(100%, (100dvh - 150px) / 1.3125); }
-    #panel { display: contents; }
-    #panel > * { order: 2; width: 100%; }
-    #panel > #board { order: 0; }
-    dl { flex-wrap: nowrap; align-items: end; gap: 18px; }
-    dl .big { width: auto; margin-right: auto; }
-    .big dd { font-size: 28px; }
-    #message { margin-top: 6px; }
-    #sound { margin: 0; }
+  @media (max-height: 700px) { html:not(.phone) #panel { gap: 12px; overflow-y: auto; } html:not(.phone) #panel button { padding: 8px; } #message { margin-top: 8px; } .big dd { font-size: 32px; } }
+
+  /* On a phone the table fills the screen, all of which is the controls. The rest waits in a sheet
+     that is only up between games and while paused. */
+  .phone { --wide: min(108vw, (100dvh - 132px - env(safe-area-inset-top) - env(safe-area-inset-bottom)) / 1.2); overflow: hidden; }
+  .phone body { position: fixed; inset: 0; height: 100dvh; min-height: 0; padding: env(safe-area-inset-top) 0 env(safe-area-inset-bottom); display: grid; grid-template: 56px auto minmax(0, 1fr) / 100%; gap: 0; align-items: stretch; overflow: hidden; touch-action: none; user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; -webkit-tap-highlight-color: transparent; }
+  .phone #panel, .phone #board { display: contents; }
+  /* The dark edges of the picture hang off the screen. */
+  .phone #stage { grid-area: 2 / 1; height: calc(var(--wide) * 1.2); width: 100%; aspect-ratio: auto; overflow: hidden; }
+  .phone #table { position: absolute; width: var(--wide); height: calc(var(--wide) * 1.3125); left: calc(50% - var(--wide) / 2); top: calc(var(--wide) * -0.025); border-radius: 0; }
+  .phone #stage::after { content: ""; position: absolute; inset: 0; pointer-events: none; background: linear-gradient(#08080b, #08080b00 5%, #08080b00 94%, #08080b); }
+  .phone dl { grid-area: 1 / 1; flex-wrap: nowrap; align-items: center; gap: 16px; padding: 0 16px; }
+  .phone dl .big { width: auto; margin-right: auto; }
+  .phone .big dt { display: none; }
+  .phone .big dd { font-size: 30px; }
+  .phone dd { font-size: 15px; white-space: nowrap; }
+  .phone #pause { display: grid; place-content: center; width: 44px; height: 44px; padding: 0; border-radius: 22px; flex: none; }
+  .phone:not(.live) #pause, .phone.live #record { display: none; }
+  .phone #message { grid-area: 2 / 1; z-index: 1; align-self: end; justify-self: center; height: auto; margin: 0 0 calc(var(--wide) * 0.05); padding: 7px 14px; border-radius: 20px; background: #08080b; translate: calc(var(--wide) * -0.025); pointer-events: none; }
+  .phone #message:empty, .phone:not(.live) #message { display: none; }
+  .phone.touch-screen #pads { grid-area: 3 / 1; display: grid; grid-template-columns: 1fr 1fr; gap: 10px; padding: 6px 12px 12px; max-height: 190px; font-size: 14px; font-weight: 500; color: var(--muted); }
+  #pads div { position: relative; overflow: hidden; display: grid; place-content: center; text-align: center; border: 1px solid var(--border); border-radius: 16px; background: #101014; }
+  #pads .down { border-color: var(--accent); color: var(--text); }
+  #pads div::before { content: ""; position: absolute; inset: 0; background: var(--accent); opacity: 0; transform-origin: left; }
+  #pads .down::before { opacity: 0.25; }
+  .waiting #pads div::before { opacity: 0.35; transform: scaleX(var(--pull, 0)); }
+  #pads span { position: relative; }
+  .phone #sheet { display: flex; flex-direction: column; gap: 14px; position: fixed; z-index: 2; left: 0; right: 0; bottom: 0; max-height: calc(100dvh - 60px - env(safe-area-inset-top)); overflow-y: auto; overscroll-behavior: contain; touch-action: pan-y; padding: 16px 16px calc(14px + env(safe-area-inset-bottom)); background: #101014; border-top: 1px solid var(--border); border-radius: 20px 20px 0 0; transition: transform 0.25s ease-out, visibility 0.25s; }
+  .phone.live #sheet { visibility: hidden; transform: translateY(100%); }
+  .phone #title { display: block; text-align: center; font-size: 17px; font-weight: 600; }
+  .phone #title:empty, .phone.fresh #aims, .phone:not(.fresh) #sheet .touch { display: none; }
+  .phone #game { min-height: 50px; font-size: 16px; background: var(--text); color: #08080b; border-color: var(--text); flex: none; }
+  .phone #sheet .touch { text-align: center; font-size: 13px; }
+  .phone #goals { font-size: 13px; }
+  .phone #themes { grid-template-columns: repeat(4, 1fr); }
+  .phone #themes button { display: block; padding: 9px 0; font-size: 12px; line-height: 1.5; min-height: 48px; }
+  .phone #themes i { display: inline-block; margin: 0 1.5px; }
+  .phone #themes span { display: block; }
+  .phone #last { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; align-items: center; }
+  .phone #sound { margin: 0; min-height: 44px; }
+  .phone #last a { padding: 14px 0; font-size: 13px; }
+  .phone #keys { display: none; }
+  @media (orientation: landscape) {
+    .phone { --wide: calc(100dvh / 1.2); }
+    .phone body { grid-template: auto 1fr / minmax(0, 1fr) var(--wide) minmax(0, 1fr); padding: 0 env(safe-area-inset-right) 0 env(safe-area-inset-left); }
+    .phone #stage, .phone #message { grid-area: 1 / 2 / 3 / 3; }
+    .phone dl { grid-area: 1 / 1; flex-wrap: wrap; align-content: start; gap: 6px 16px; padding: 14px 16px; }
+    .phone dl .big { width: 100%; }
+    .phone #pause { position: fixed; top: 12px; right: calc(16px + env(safe-area-inset-right)); }
+    .phone.touch-screen #pads { display: contents; }
+    .phone #pads div { grid-row: 2; align-self: end; height: min(45dvh, 170px); margin: 12px; }
+    .phone #pads .right { grid-column: 3; }
+    .phone #sheet { left: auto; top: 0; width: calc(330px + env(safe-area-inset-right)); max-height: none; padding-right: calc(16px + env(safe-area-inset-right)); border-radius: 20px 0 0 20px; border-top: 0; border-left: 1px solid var(--border); }
+    .phone.live #sheet { transform: translateX(100%); }
   }
-  @media (hover: none) and (pointer: coarse) { #keys { display: none; } .touch { display: block; color: var(--muted); } }
+  @media (orientation: portrait) {
+    .phone.waiting #pads .left { grid-column: 1 / 3; }
+    .phone.waiting #pads .right { display: none; }
+  }
+  @media (prefers-reduced-motion: reduce) { .phone #sheet { transition: none; } }
 </style>
 </head>
 <body>
@@ -71,17 +133,24 @@
       <div class="big"><dt>Score</dt><dd id="points">0</dd></div>
       <div><dt>Ball</dt><dd id="ball">–</dd></div>
       <div><dt>Bonus</dt><dd id="bonus">×1</dd></div>
-      <div><dt>Best</dt><dd id="best">0</dd></div>
+      <div id="record"><dt>Best</dt><dd id="best">0</dd></div>
+      <button id="pause" aria-label="Pause"><svg width="14" height="16" fill="currentColor" aria-hidden="true"><rect width="4.5" height="16" rx="1.5"/><rect x="9.5" width="4.5" height="16" rx="1.5"/></svg></button>
     </dl>
     <p id="message" aria-live="polite"></p>
   </div>
+  <div id="pads" aria-hidden="true"><div class="left"><span></span></div><div class="right"><span></span></div></div>
+  <div id="sheet">
+  <p id="title"></p>
   <button id="game">Start game</button>
-  <p class="touch">Hold the table and let go to launch the ball. Tap its left or right half to flip.</p>
-  <div><h2>Goals</h2><ul id="goals"><li><span></span><span></span></li><li><span></span><span></span></li><li><span></span><span></span></li><li><span></span><span></span></li></ul></div>
+  <p class="touch">Hold and let go to launch. Tap the left or right side to flip. Swipe to nudge the ball.</p>
+  <div id="aims"><h2>Goals</h2><ul id="goals"><li><span></span><span></span></li><li><span></span><span></span></li><li><span></span><span></span></li><li><span></span><span></span></li></ul></div>
   <div><h2>Theme</h2><div id="themes"></div></div>
   <div id="keys"><b>← →</b><span>Flippers</span><b>Space</b><span>Hold and release to launch</span><b>↑ Q E</b><span>Nudge up, left, right</span><b>P</b><span>Pause</span></div>
+  <div id="last">
   <button id="sound">Turn sound off</button>
   <a href="./">About the game</a>
+  </div>
+  </div>
 </section>
 <script type="module" src="play/game.js"></script>
 </body>

@@ -78,7 +78,7 @@ export async function openStage(canvas, art, load) {
   jobs.push(height('height', 'height.bin', W, H))
   jobs.push((async () => {
     const layers = await Promise.all(view.groups.map((_, g) => picture(`light${g}.avif`)))
-    texture('layers', gl.TEXTURE_2D_ARRAY)
+    texture('layers', gl.TEXTURE_2D_ARRAY, gl.LINEAR)
     gl.texStorage3D(gl.TEXTURE_2D_ARRAY, 1, gl.RGB8, W, H, layers.length)
     layers.forEach((image, g) => { gl.texSubImage3D(gl.TEXTURE_2D_ARRAY, 0, 0, 0, g, W, H, 1, gl.RGB, gl.UNSIGNED_BYTE, image); image.close() })
   })())
@@ -125,14 +125,14 @@ export async function openStage(canvas, art, load) {
     gl.uniform1fv(at('TOP'), top.layers.map(scale))
     gl.uniform1f(at('PROBE_TOP'), scale(top.probes))
     gl.uniform1f(at('PART_TOP'), scale(top[parts[0].name]))
-    return { frame: at('F'), rays: at('RAYS') }
+    return { frame: at('F'), rays: at('RAYS'), scale: at('SCALE') }
   }
 
   let slots
   return {
     gl,
-    /** Draws a frame. `rays` squared is how many rays each pixel of the ball gets. */
-    draw(frame, rays = 4) {
+    /** Draws a frame. `rays` squared is how many rays each pixel of the ball gets, and `size` shrinks the picture. */
+    draw(frame, rays = 4, size = 1) {
       if (!slots) {
         const first = ready(near)
         gl.uniform4fv(first.frame, frame)
@@ -140,8 +140,15 @@ export async function openStage(canvas, art, load) {
         gl.bindFramebuffer(gl.FRAMEBUFFER, null)
         slots = ready(main)
       }
+      const w = Math.round(W * size), h = Math.round(H * size)
+      if (canvas.width !== w) {
+        canvas.width = w
+        canvas.height = h
+        gl.viewport(0, 0, w, h)
+      }
       gl.uniform4fv(slots.frame, frame)
       gl.uniform1i(slots.rays, rays)
+      gl.uniform1f(slots.scale, w / W)
       gl.drawArrays(gl.TRIANGLES, 0, 3)
     },
   }

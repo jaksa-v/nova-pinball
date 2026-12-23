@@ -49,21 +49,31 @@ const css = c => `rgb(${c.map(v => Math.round(255 * (v <= 0.0031308 ? v * 12.92 
 function showThemes(game) {
   $('themes').append(...game.themes.map((t, i) => {
     const b = document.createElement('button'), dots = [t.left, t.right].map(c => { const d = document.createElement('i'); d.style.background = css(c); return d })
-    b.append(...dots, t.name)
+    const name = document.createElement('span')
+    name.textContent = t.name
+    b.append(...dots, name)
     b.onclick = () => game.do(PICK, i)
     return b
   }))
 }
 
-const touch = matchMedia('(hover: none) and (pointer: coarse)').matches
+const page = document.documentElement.classList
 let shown = ''
 function show(p) {
-  if (touch) p.message = p.message.replace('Press Space', 'Tap the table').replace('Hold Space', 'Hold the table')
+  if (page.contains('touch-screen')) p.message = p.message.replace('Press Space', 'Tap the table').replace('Hold Space', page.contains('phone') ? 'Hold' : 'Hold the table')
   const text = JSON.stringify(p)
   if (text === shown) return
   shown = text
   for (const id of ['points', 'ball', 'bonus', 'best', 'message']) if ($(id).textContent !== p[id]) $(id).textContent = p[id]
   $('message').style.color = css(p.accent)
+  document.documentElement.style.setProperty('--accent', css(p.accent))
+  // What the phone layout shows depends on these.
+  const fresh = !p.playing && p.ball === '–'
+  for (const [name, on] of [['live', p.live], ['waiting', p.waiting], ['fresh', fresh]]) page.toggle(name, on)
+  $('title').textContent = p.live || fresh ? '' : p.message
+  const [left, right] = p.waiting ? ['Hold to launch', 'Hold to launch'] : ['Left flipper', 'Right flipper']
+  $('pads').children[0].firstChild.textContent = left
+  $('pads').children[1].firstChild.textContent = right
   $('game').textContent = p.button
   $('sound').textContent = p.saved.muted ? 'Turn sound on' : 'Turn sound off'
   p.goals.forEach((g, i) => { const row = $('goals').children[i]; row.children[0].textContent = g.what; row.children[1].textContent = g.done })
@@ -78,9 +88,14 @@ async function run() {
   showThemes(game)
   let panel = game.panel()
   show(panel)
-  const canvas = $('table'), stage = await openStage(canvas, art, fetched)
+  const canvas = $('table')
+  let stage = await openStage(canvas, art, fetched)
   if (!stage) return say('The game needs WebGL 2, which this browser has turned off or does not have.')
-  canvas.addEventListener('webglcontextlost', () => { say('The graphics chip was reset. Reload the page to carry on.'); $('cover').hidden = false })
+  // Phones may take the graphics chip away while the page is in the background, and give it back later.
+  canvas.addEventListener('webglcontextlost', e => { e.preventDefault(); stage = null; game.do(FRONT, false); say('Loading the table…'); $('cover').hidden = false })
+  canvas.addEventListener('webglcontextrestored', async () => {
+    try { stage = await openStage(canvas, art, fetched); $('cover').hidden = true } catch { say('The graphics chip was reset. Reload the page to carry on.') }
+  })
 
   let sound
   const wake = () => { try { sound ??= openSound(game.sound); sound.wake() } catch {} }
@@ -102,23 +117,73 @@ async function run() {
   const press = (id, what) => { $(id).onclick = () => { wake(); game.do(what()) } }
   press('game', () => panel.playing ? PAUSE : START)
   press('sound', () => MUTE)
+  press('pause', () => PAUSE)
+  // The sheet comes up under busy thumbs when a game ends, so it ignores them at first.
+  let risen = -Infinity
+  $('sheet').addEventListener('click', e => { if (page.contains('phone') && performance.now() - risen < 600) { e.stopPropagation(); e.preventDefault() } }, true)
   // The keyboard goes back to the table after a click.
   $('panel').addEventListener('click', e => e.target.closest('button')?.blur())
 
-  // On a touch screen, hold the table to pull the plunger, and tap its left or right half to flip.
-  const fingers = new Map()
-  canvas.addEventListener('pointerdown', e => {
-    if (e.pointerType === 'mouse') return
-    e.preventDefault()
-    wake()
+  // On a touch screen: hold to pull the plunger, tap the left or right side to flip, swipe to nudge.
+  const fingers = new Map(), pads = $('pads').children
+  const ours = e => e.target.closest && !e.target.closest(page.contains('phone') ? 'button, a, #sheet' : '#panel')
+  const light = () => { for (const side of [0, 1]) pads[side].classList.toggle('down', [...fingers.values()].some(f => f.what === [FLIP_LEFT, FLIP_RIGHT][side])) }
+  // Without this, quick taps zoom the page or select it.
+  document.addEventListener('touchstart', e => { if (ours(e)) e.preventDefault() }, { passive: false })
+  document.addEventListener('gesturestart', e => e.preventDefault())
+  document.addEventListener('pointerdown', e => {
+    if (e.pointerType === 'mouse' || !ours(e) || page.contains('phone') && !panel.live) return
     const box = canvas.getBoundingClientRect(), what = panel.waiting ? PLUNGE : e.clientX < box.left + box.width / 2 ? FLIP_LEFT : FLIP_RIGHT
-    fingers.set(e.pointerId, what)
+    fingers.set(e.pointerId, { what, x: e.clientX, y: e.clientY, at: e.timeStamp })
     game.do(what, true)
+    light()
   })
-  for (const kind of ['pointerup', 'pointercancel']) canvas.addEventListener(kind, e => { if (fingers.has(e.pointerId)) { game.do(fingers.get(e.pointerId), false); fingers.delete(e.pointerId) } })
+  document.addEventListener('pointermove', e => {
+    const f = fingers.get(e.pointerId)
+    if (!f || f.what === PLUNGE || f.swiped || e.timeStamp - f.at > 250) return
+    const x = e.clientX - f.x, y = e.clientY - f.y
+    if (Math.hypot(x, y) < 45 || y > Math.abs(x)) return
+    f.swiped = true
+    game.key(-y > Math.abs(x) ? KEYS.ArrowUp : (x < 0 ? 'q' : 'e').codePointAt(0), true)
+  })
+  for (const kind of ['pointerup', 'pointercancel']) document.addEventListener(kind, e => {
+    const f = fingers.get(e.pointerId)
+    if (!f) return
+    fingers.delete(e.pointerId)
+    // Another finger may still be holding the same flipper up.
+    if (![...fingers.values()].some(o => o.what === f.what)) game.do(f.what, false)
+    light()
+    wake() // phones only allow sound once a finger lifts
+  })
 
-  let last = performance.now(), kept = JSON.stringify(panel.saved), rays = 4, slow = 0
-  stage.draw(game.frame(0), rays)
+  // A chip that cannot keep up gets a simpler ball, then a smaller picture.
+  const EASIER = [[4, 1], [3, 1], [2, 1], [2, 0.75], [2, 0.6]]
+  let ease = 0, slow = 0, spent = 0, frames = 0, first = 0, sized = 1
+  function pace(dt) {
+    if (dt > 0.2) return
+    spent += dt
+    slow += dt > 0.022
+    if (++frames < 60) return
+    const mean = spent / frames, late = slow > 30
+    spent = slow = frames = 0
+    if (!late || ease < 0) return
+    first ||= mean
+    if (ease < EASIER.length - 1) ease++
+    // Nothing helped, so something else sets the pace, such as a phone saving power.
+    else if (mean > first * 0.85) ease = -1
+  }
+  // No need for more pixels than a phone's screen has.
+  const fit = () => { sized = page.contains('phone') ? Math.min(1, Math.max(0.5, canvas.clientWidth * devicePixelRatio / art.view.w)) : 1 }
+  addEventListener('resize', fit)
+  fit()
+  function paint(dt) {
+    const frame = game.frame(dt), [rays, size] = EASIER[Math.max(ease, 0)]
+    stage?.draw(frame, rays, Math.min(size, sized))
+    if (panel.waiting) $('pads').style.setProperty('--pull', (frame[22] / (art.parts[1].frames - 1)).toFixed(3))
+  }
+
+  let last = performance.now(), kept = JSON.stringify(panel.saved)
+  paint(0)
   $('cover').hidden = true
   function turn(now) {
     requestAnimationFrame(turn)
@@ -126,16 +191,16 @@ async function run() {
     if (!panel.live && now - last < 30) return
     const dt = (now - last) / 1000
     last = now
-    stage.draw(game.frame(dt), rays)
-    // A chip that cannot keep up gets a simpler ball.
-    if (panel.live) slow = dt > 0.022 && dt < 0.2 ? slow + 1 : Math.max(slow - 1, 0)
-    if (slow > 40 && rays > 2) { rays--; slow = 0 }
+    paint(dt)
+    if (panel.live) pace(dt)
     const h = game.hear()
     if (sound) {
       sound.set(h[0], h[1], h[2])
       for (let i = 3; i < h.length; i += 4) sound.play(h[i], h[i + 1], h[i + 2], h[i + 3])
     }
+    const was = panel.live
     panel = game.panel()
+    if (was && !panel.live) risen = now
     show(panel)
     const saved = JSON.stringify(panel.saved)
     if (saved !== kept && !panel.playing) { kept = saved; remember(panel.saved) }
